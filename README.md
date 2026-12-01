@@ -154,6 +154,7 @@ deedbook doctor                     # Audit de l'horloge, des permissions réell
 * [Guide d'architecture technique](docs/architecture.md) : topologie cryptographique, cycle transactionnel et frontières de confiance.
 * [Spécification de l'événement v1.0](docs/specification-evenement-audit.md) : format JSON canonique, typage et politiques de masquage.
 * [Modèle de menace](docs/modele-de-menace.md) : analyse STRIDE et banc de tests d'attaque ATK-01 à ATK-10.
+* [Rapport de fiabilité](docs/reliability.md) : banc d'essai sur Pagila et [Conduit (RealWorld)](https://github.com/JOJO165556/fastapi-realworld-example/tree/deedbook-integration), mesures et limites connues.
 * [Politique de sécurité](SECURITY.md) : procédure de signalement responsable de vulnérabilité.
 * [Décisions d'architecture (ADR)](docs/adr/) : journal des décisions structurantes D001 à D010.
 * [Runbook d'exploitation](docs/runbook-exploitation.md) : procédures d'urgence, rotation des clés et reprise après incident.

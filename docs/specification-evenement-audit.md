@@ -91,9 +91,9 @@ format.
 `actor.type != human`).
 
 `origin.app` : nom du projet déclaré via `deedbook project add`. Politique
-tolérante : un événement d'une app inconnue est accepté mais marqué
-`untrusted_app: true` - jamais de perte d'événement pour un oubli
-d'enregistrement. Le drapeau est visible en recherche.
+stricte (`v1.0.1`) : tout jeton inconnu ou désactivé reçoit `401`, et tout
+jeton valide associé à un autre `app` reçoit `403`. Les lignes historiques
+`untrusted_app: true` des versions antérieures restent consultables en recherche.
 `origin.ip` : IPv4/IPv6 ou `unknown`. `origin.request_id` : identifiant de la
 requête HTTP, base de la corrélation.
 

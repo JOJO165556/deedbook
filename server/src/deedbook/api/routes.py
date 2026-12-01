@@ -36,15 +36,21 @@ MAX_BATCH_EVENTS = 100
 MAX_BATCH_BYTES = 262144  # 256 Ko
 
 
-def require_app_token(authorization: str | None = Header(None, alias="Authorization")) -> str:
+def require_app_token(
+    request: Request,
+    authorization: str | None = Header(None, alias="Authorization"),
+) -> str:
     """Extrait et valide la présence d'un jeton d'ingestion Bearer."""
+    client_ip = request.client.host if request.client else "unknown"
     if not authorization or not authorization.startswith("Bearer "):
+        logger.warning("Échec auth ingestion (header manquant ou invalide) ip=%s", client_ip)
         raise HTTPException(
             status_code=status.HTTP_401_UNAUTHORIZED,
             detail={"error": "unauthorized", "detail": "Jeton d'ingestion manquant ou invalide"},
         )
     token = authorization.removeprefix("Bearer ").strip()
     if not token:
+        logger.warning("Échec auth ingestion (jeton vide) ip=%s", client_ip)
         raise HTTPException(
             status_code=status.HTTP_401_UNAUTHORIZED,
             detail={"error": "unauthorized", "detail": "Jeton d'ingestion vide"},
@@ -210,7 +216,7 @@ async def _parse_and_validate_batch(request: Request) -> AuditBatch:
 
 def _sanitize_log_value(value: str, max_len: int = 64) -> str:
     """Assainit une chaîne issue du client avant journalisation (anti-injection de logs)."""
-    return re.sub(r"[\r\n\x00-\x1f\x7f]", "_", value)[:max_len]
+    return re.sub(r"[\r\n\x00-\x1f\x7f\x85\u2028\u2029]", "_", value)[:max_len]
 
 
 @router.post(
