@@ -113,7 +113,23 @@ def test_chain_created_on_ingest(client):
         ],
     }
 
-    res = client.post("/v1/events", json=batch_payload, headers={"Authorization": "Bearer any"})
+    import io
+    from contextlib import redirect_stdout
+
+    from deedbook.admin import add_project
+
+    buf = io.StringIO()
+    with redirect_stdout(buf):
+        assert add_project(app_name) == 0
+    token = (
+        [line for line in buf.getvalue().splitlines() if "Jeton d'ingestion" in line][0]
+        .split(":", 1)[1]
+        .strip()
+    )
+
+    res = client.post(
+        "/v1/events", json=batch_payload, headers={"Authorization": f"Bearer {token}"}
+    )
     assert res.status_code == 202
 
     # Vérifier que les événements ont bien un integrity_seq, prev_hash et event_hash

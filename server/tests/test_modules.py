@@ -152,6 +152,20 @@ def test_ingestion_declenche_webhook_sur_evenement_critique():
             "webhooks": {"url": "https://example.com/alerts"},
         }
     }
+    import io
+    from contextlib import redirect_stdout
+
+    from deedbook.admin import add_project
+
+    buf = io.StringIO()
+    with redirect_stdout(buf):
+        assert add_project("monapp") == 0
+    token = (
+        [line for line in buf.getvalue().splitlines() if "Jeton d'ingestion" in line][0]
+        .split(":", 1)[1]
+        .strip()
+    )
+
     with (
         patch("deedbook.api.routes.load_policy", return_value=mock_policy),
         patch("deedbook.modules.webhooks.notifier.dispatch_webhook") as mock_dispatch,
@@ -161,7 +175,7 @@ def test_ingestion_declenche_webhook_sur_evenement_critique():
         resp = client.post(
             "/v1/events",
             json=batch_payload,
-            headers={"Authorization": "Bearer token_test_monapp"},
+            headers={"Authorization": f"Bearer {token}"},
         )
         assert resp.status_code == 202
         mock_dispatch.assert_called_once()

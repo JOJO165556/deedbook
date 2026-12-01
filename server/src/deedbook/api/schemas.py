@@ -200,4 +200,3 @@ class BatchResponse(StrictBase):
 
     batch_id: UUID
     received_count: int
-    untrusted_app: bool = False

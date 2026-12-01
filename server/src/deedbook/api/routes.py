@@ -4,13 +4,19 @@ from __future__ import annotations
 
 import base64
 import json
+import logging
+import re
 import secrets
+import uuid
 from typing import Any
 
 from fastapi import APIRouter, Depends, Header, HTTPException, Request, status
 from pydantic import ValidationError
 
 from deedbook.api.db import (
+    AppMismatchError,
+    DisabledAppError,
+    UnknownTokenError,
     authenticate_app_token,
     connect_ingest,
     connect_read,
@@ -23,6 +29,7 @@ from deedbook.api.schemas import AuditBatch, AuditEvent, BatchResponse
 from deedbook.config import get_settings, load_policy
 from deedbook.masking import mask_dict
 
+logger = logging.getLogger("deedbook.api.routes")
 router = APIRouter(prefix="/v1", tags=["audit"])
 
 MAX_BATCH_EVENTS = 100
@@ -149,7 +156,7 @@ async def _parse_and_validate_batch(request: Request) -> AuditBatch:
             status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
             detail={
                 "error": "validation_failed",
-                "detail": [{"index": None, "field": "body", "reason": f"JSON invalide: {exc}"}],
+                "detail": [{"index": None, "field": "body", "reason": "JSON invalide"}],
             },
         ) from exc
 
@@ -201,6 +208,11 @@ async def _parse_and_validate_batch(request: Request) -> AuditBatch:
     return batch
 
 
+def _sanitize_log_value(value: str, max_len: int = 64) -> str:
+    """Assainit une chaîne issue du client avant journalisation (anti-injection de logs)."""
+    return re.sub(r"[\r\n\x00-\x1f\x7f]", "_", value)[:max_len]
+
+
 @router.post(
     "/events",
     response_model=BatchResponse,
@@ -219,15 +231,33 @@ async def ingest_events(
 ) -> BatchResponse:
     batch = await _parse_and_validate_batch(request)
     settings = get_settings()
+    client_ip = request.client.host if request.client else "unknown"
+    safe_app = _sanitize_log_value(batch.app)
 
     try:
         with connect_ingest() as conn:
             try:
                 untrusted = authenticate_app_token(conn, token, batch.app)
-            except PermissionError as exc:
+            except (UnknownTokenError, DisabledAppError) as exc:
+                logger.warning(
+                    "Échec auth ingestion (%s) ip=%s app=%s",
+                    type(exc).__name__,
+                    client_ip,
+                    safe_app,
+                )
                 raise HTTPException(
                     status_code=status.HTTP_401_UNAUTHORIZED,
                     detail={"error": "unauthorized", "detail": str(exc)},
+                ) from exc
+            except AppMismatchError as exc:
+                logger.warning(
+                    "Échec auth ingestion (AppMismatchError) ip=%s app=%s",
+                    client_ip,
+                    safe_app,
+                )
+                raise HTTPException(
+                    status_code=status.HTTP_403_FORBIDDEN,
+                    detail={"error": "forbidden", "detail": str(exc)},
                 ) from exc
 
             policy = load_policy()
@@ -262,11 +292,14 @@ async def ingest_events(
     except HTTPException:
         raise
     except Exception as exc:
+        error_id = uuid.uuid4().hex[:12]
+        logger.exception("Erreur interne [%s] lors de l'insertion du lot", error_id)
         raise HTTPException(
             status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
             detail={
                 "error": "internal_error",
-                "detail": f"Erreur lors de l'insertion du lot: {exc}",
+                "detail": "Erreur interne lors de l'insertion du lot",
+                "error_id": error_id,
             },
         ) from exc
 
@@ -284,7 +317,6 @@ async def ingest_events(
     return BatchResponse(
         batch_id=batch.batch_id,
         received_count=len(batch.events),
-        untrusted_app=untrusted,
     )
 
 

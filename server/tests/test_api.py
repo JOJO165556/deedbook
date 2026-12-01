@@ -69,33 +69,42 @@ def test_missing_auth_header(client):
     assert data["error"] == "unauthorized"
 
 
-def test_unknown_app_accepted_as_untrusted(client):
+def _register_test_app(app_name: str) -> str:
+    import io
+    from contextlib import redirect_stdout
+
+    buf = io.StringIO()
+    with redirect_stdout(buf):
+        ret = add_project(app_name)
+    assert ret == 0
+    token_line = [line for line in buf.getvalue().splitlines() if "Jeton d'ingestion" in line][0]
+    return token_line.split(":", 1)[1].strip()
+
+
+def _count_events() -> int:
+    from deedbook.admin import connect, database_url
+
+    with connect(database_url()) as conn:
+        return conn.execute("SELECT COUNT(*) FROM deedbook.audit_events").fetchone()[0]
+
+
+def test_unknown_token_rejected_401(client):
+    before = _count_events()
     batch = make_valid_batch("unknown-app-xyz")
     res = client.post(
         "/v1/events",
         json=batch,
         headers={"Authorization": "Bearer some-random-unregistered-token"},
     )
-    assert res.status_code == 202
+    assert res.status_code == 401
     data = res.json()
-    assert data["batch_id"] == batch["batch_id"]
-    assert data["received_count"] == 1
-    assert data["untrusted_app"] is True
+    assert data["error"] == "unauthorized"
+    assert _count_events() == before
 
 
-def test_valid_app_accepted_as_trusted(client, monkeypatch):
+def test_valid_app_accepted_as_trusted(client):
     test_app_name = f"testapp_{uuid.uuid4().hex[:8]}"
-
-    # Enregistrer un projet pour obtenir un vrai jeton
-    import io
-    from contextlib import redirect_stdout
-
-    buf = io.StringIO()
-    with redirect_stdout(buf):
-        ret = add_project(test_app_name)
-    assert ret == 0
-    token_line = [line for line in buf.getvalue().splitlines() if "Jeton d'ingestion" in line][0]
-    token = token_line.split(":", 1)[1].strip()
+    token = _register_test_app(test_app_name)
 
     batch = make_valid_batch(test_app_name, event_count=2)
     res = client.post(
@@ -107,7 +116,7 @@ def test_valid_app_accepted_as_trusted(client, monkeypatch):
     data = res.json()
     assert data["batch_id"] == batch["batch_id"]
     assert data["received_count"] == 2
-    assert data["untrusted_app"] is False
+    assert "untrusted_app" not in data
 
     # ATK-10 : rejouer le lot avec les mêmes event_id (idempotence)
     res_replay = client.post(
@@ -120,13 +129,87 @@ def test_valid_app_accepted_as_trusted(client, monkeypatch):
     assert data_replay["received_count"] == 2
 
 
+def test_wrong_app_name_rejected_403(client):
+    app_a = f"appa_{uuid.uuid4().hex[:8]}"
+    token = _register_test_app(app_a)
+    before = _count_events()
+
+    res1 = client.post(
+        "/v1/events",
+        json=make_valid_batch("other-app-1"),
+        headers={"Authorization": f"Bearer {token}"},
+    )
+    res2 = client.post(
+        "/v1/events",
+        json=make_valid_batch("other-app-2"),
+        headers={"Authorization": f"Bearer {token}"},
+    )
+    assert res1.status_code == 403
+    assert res2.status_code == 403
+    assert res1.json() == res2.json()
+    assert res1.json()["error"] == "forbidden"
+    assert _count_events() == before
+
+
+def test_disabled_app_with_wrong_app_rejected_401(client):
+    from deedbook.admin import connect, database_url
+
+    app_name = f"disabled_{uuid.uuid4().hex[:8]}"
+    token = _register_test_app(app_name)
+    with connect(database_url()) as conn:
+        conn.execute("UPDATE deedbook.apps SET active = false WHERE name = %s", (app_name,))
+
+    res = client.post(
+        "/v1/events",
+        json=make_valid_batch("different-app"),
+        headers={"Authorization": f"Bearer {token}"},
+    )
+    assert res.status_code == 401
+
+
+def test_auth_failure_logs_without_token(client, caplog):
+    secret_token = "dbk_super_secret_token_should_never_leak"
+    with caplog.at_level("WARNING", logger="deedbook.api.routes"):
+        res = client.post(
+            "/v1/events",
+            json=make_valid_batch("app\ninjected"),
+            headers={"Authorization": f"Bearer {secret_token}"},
+        )
+    assert res.status_code == 401
+    assert secret_token not in caplog.text
+    assert "app_injected" in caplog.text
+
+
+def test_internal_error_500_hides_exception_and_returns_error_id(client):
+    from unittest.mock import patch
+
+    app_name = f"err500_{uuid.uuid4().hex[:8]}"
+    token = _register_test_app(app_name)
+
+    with patch(
+        "deedbook.api.routes.insert_batch",
+        side_effect=RuntimeError("relation deedbook.audit_events locked"),
+    ):
+        res = client.post(
+            "/v1/events",
+            json=make_valid_batch(app_name),
+            headers={"Authorization": f"Bearer {token}"},
+        )
+    assert res.status_code == 500
+    data = res.json()
+    assert data["error"] == "internal_error"
+    assert "error_id" in data and len(data["error_id"]) == 12
+    assert "audit_events" not in str(data)
+    assert "locked" not in str(data)
+
+
 def test_atk_07_batch_too_large_by_event_count(client):
     # ATK-07 : Envoyer un lot de 101 événements -> 413 batch_too_large
     batch = make_valid_batch(event_count=101)
     res = client.post(
         "/v1/events",
         json=batch,
-        headers={"Authorization": "Bearer any-token"},
+        headers={"Authorization": f"Bearer {_register_test_app(batch['app'])}"},
     )
     assert res.status_code == 413
     data = res.json()
@@ -143,7 +226,7 @@ def test_validation_error_format(client):
     res = client.post(
         "/v1/events",
         json=batch,
-        headers={"Authorization": "Bearer any-token"},
+        headers={"Authorization": f"Bearer {_register_test_app(batch['app'])}"},
     )
     assert res.status_code == 422
     data = res.json()
@@ -214,7 +297,7 @@ def test_masking_applied_in_database(client, monkeypatch):
     res = client.post(
         "/v1/events",
         json=batch,
-        headers={"Authorization": "Bearer any-token"},
+        headers={"Authorization": f"Bearer {_register_test_app(batch['app'])}"},
     )
     assert res.status_code == 202
 
@@ -260,7 +343,7 @@ def test_get_event_by_id_endpoint(client):
     res_post = client.post(
         "/v1/events",
         json=batch,
-        headers={"Authorization": "Bearer any-token"},
+        headers={"Authorization": f"Bearer {_register_test_app(test_app)}"},
     )
     assert res_post.status_code == 202
 
@@ -354,9 +437,17 @@ def test_search_events_filtering_and_pagination(client):
         "events": events_payload_b,
     }
 
-    res_a = client.post("/v1/events", json=batch_a, headers={"Authorization": "Bearer any"})
+    res_a = client.post(
+        "/v1/events",
+        json=batch_a,
+        headers={"Authorization": f"Bearer {_register_test_app(app_a)}"},
+    )
     assert res_a.status_code == 202
-    res_b = client.post("/v1/events", json=batch_b, headers={"Authorization": "Bearer any"})
+    res_b = client.post(
+        "/v1/events",
+        json=batch_b,
+        headers={"Authorization": f"Bearer {_register_test_app(app_b)}"},
+    )
     assert res_b.status_code == 202
 
     # Recherche filtre par app
