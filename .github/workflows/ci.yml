@@ -12,6 +12,13 @@ on:
     # Audit hebdomadaire tous les lundis à 04:00 UTC pour détecter les nouvelles CVE
     - cron: "0 4 * * 1"
 
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
 env:
   REGISTRY: ghcr.io
   IMAGE_NAME: ${{ github.repository_owner }}/deedbook
@@ -64,7 +71,7 @@ jobs:
       - name: Installer uv
         uses: astral-sh/setup-uv@v4
         with:
-          version: "latest"
+          version: "0.13.10"
 
       - name: Installer Python
         run: uv python install 3.13
@@ -97,7 +104,7 @@ jobs:
         working-directory: server
         run: |
           for f in migrations/*.sql; do
-            PGPASSWORD=$DB_PASSWORD psql -h $DB_HOST -p $DB_PORT -U $DB_USER -d $DB_NAME -f "$f"
+            PGPASSWORD=$DB_PASSWORD psql -v ON_ERROR_STOP=1 -h $DB_HOST -p $DB_PORT -U $DB_USER -d $DB_NAME -f "$f"
           done
 
       - name: Tests serveur
@@ -172,7 +179,7 @@ jobs:
       - name: Installer uv
         uses: astral-sh/setup-uv@v4
         with:
-          version: "latest"
+          version: "0.13.10"
 
       - name: Installer Python
         run: uv python install 3.13
