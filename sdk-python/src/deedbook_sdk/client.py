@@ -4,7 +4,9 @@ from __future__ import annotations
 
 import datetime as dt
 import logging
+import threading
 import uuid
+from collections.abc import Callable
 from typing import Any
 
 import httpx
@@ -12,6 +14,7 @@ import httpx
 logger = logging.getLogger("deedbook_sdk")
 
 _GLOBAL_DISABLED = False
+_RETRYABLE_4XX = frozenset({408, 429})
 
 
 def disable() -> None:
@@ -40,14 +43,21 @@ class AuditClient:
         app_name: str = "app",
         http_client: httpx.Client | None = None,
         batch_max_events: int = 100,
+        max_buffer_events: int = 10_000,
         send_timeout: float = 2.0,
+        on_drop: Callable[[list[dict[str, Any]], str], None] | None = None,
     ) -> None:
         self.engine_url = engine_url.rstrip("/")
         self.api_token = api_token
         self.app_name = app_name
-        self.batch_max_events = batch_max_events
+        self.batch_max_events = max(1, batch_max_events)
+        self.max_buffer_events = max(1, max_buffer_events)
+        self._on_drop = on_drop
         self._disabled = False
+        self._lock = threading.Lock()
+        self._flush_lock = threading.Lock()
         self._buffer: list[dict[str, Any]] = []
+        self._dropped_events = 0
         self._http = http_client or httpx.Client(timeout=send_timeout)
 
     @property
@@ -58,7 +68,14 @@ class AuditClient:
     @property
     def pending_count(self) -> int:
         """Nombre d'événements actuellement en attente dans la file locale."""
-        return len(self._buffer)
+        with self._lock:
+            return len(self._buffer)
+
+    @property
+    def dropped_events(self) -> int:
+        """Nombre cumulé d'événements abandonnés (rejet 4xx permanent ou saturation)."""
+        with self._lock:
+            return self._dropped_events
 
     def disable(self) -> None:
         """Désactive cette instance de client."""
@@ -67,6 +84,22 @@ class AuditClient:
     def enable(self) -> None:
         """Réactive cette instance de client."""
         self._disabled = False
+
+    def _notify_drop(self, dropped: list[dict[str, Any]], reason: str) -> None:
+        if not dropped:
+            return
+        with self._lock:
+            self._dropped_events += len(dropped)
+        logger.error(
+            "deedbook_sdk: %d événements abandonnés (%s)",
+            len(dropped),
+            reason,
+        )
+        if self._on_drop is not None:
+            try:
+                self._on_drop(list(dropped), reason)
+            except Exception as exc:
+                logger.warning("deedbook_sdk: erreur dans on_drop ignorée : %s", exc)
 
     def emit(self, event: dict[str, Any] | Any) -> None:
         """Enfile un événement d'audit.
@@ -81,7 +114,6 @@ class AuditClient:
                 logger.warning("deedbook_sdk: événement ignoré (doit être un dictionnaire)")
                 return
 
-            # Complétion transparente des champs d'identification s'ils manquent
             ev = dict(event)
             if "schema_version" not in ev:
                 ev["schema_version"] = "1.0"
@@ -97,13 +129,67 @@ class AuditClient:
                 origin["app"] = self.app_name
             ev["origin"] = origin
 
-            self._buffer.append(ev)
+            overflow: list[dict[str, Any]] = []
+            should_flush = False
+            with self._lock:
+                self._buffer.append(ev)
+                if len(self._buffer) > self.max_buffer_events:
+                    excess = len(self._buffer) - self.max_buffer_events
+                    overflow = self._buffer[:excess]
+                    self._buffer = self._buffer[excess:]
+                should_flush = len(self._buffer) >= self.batch_max_events
 
-            if len(self._buffer) >= self.batch_max_events:
+            if overflow:
+                self._notify_drop(overflow, "buffer_overflow")
+            if should_flush:
                 self.flush()
 
         except Exception as exc:
             logger.error("deedbook_sdk.emit a intercepté une erreur : %s", exc)
+
+    def _post_batch(self, events_to_send: list[dict[str, Any]]) -> httpx.Response:
+        batch = {
+            "schema_version": "1.0",
+            "batch_id": str(uuid.uuid4()),
+            "app": self.app_name,
+            "sent_at": dt.datetime.now(dt.UTC).isoformat(),
+            "events": events_to_send,
+        }
+        url = f"{self.engine_url}/v1/events"
+        headers = {
+            "Authorization": f"Bearer {self.api_token}",
+            "Content-Type": "application/json",
+        }
+        return self._http.post(url, json=batch, headers=headers)
+
+    def _send_chunk(self, events_to_send: list[dict[str, Any]]) -> int:
+        """Envoie un sous-lot et retourne le nombre d'événements traités en tête de lot."""
+        response = self._post_batch(events_to_send)
+        code = response.status_code
+
+        if code == 202:
+            return len(events_to_send)
+
+        if code == 413:
+            if len(events_to_send) > 1:
+                mid = len(events_to_send) // 2
+                left_handled = self._send_chunk(events_to_send[:mid])
+                if left_handled < mid:
+                    return left_handled
+                return left_handled + self._send_chunk(events_to_send[mid:])
+            self._notify_drop(events_to_send, "http_413_single_event_too_large")
+            return 1
+
+        if 400 <= code < 500 and code not in _RETRYABLE_4XX:
+            self._notify_drop(events_to_send, f"http_{code}")
+            return len(events_to_send)
+
+        logger.warning(
+            "deedbook_sdk: échec temporaire HTTP %d, conservé pour réessai : %s",
+            code,
+            response.text,
+        )
+        return 0
 
     def flush(self) -> None:
         """Envoie immédiatement tous les événements en attente vers le moteur.
@@ -111,33 +197,24 @@ class AuditClient:
         Garantie : ne lève JAMAIS d'exception vers l'application hôte.
         """
         try:
-            if self.is_disabled or not self._buffer:
+            if self.is_disabled:
                 return
 
-            events_to_send = list(self._buffer)
-            batch = {
-                "schema_version": "1.0",
-                "batch_id": str(uuid.uuid4()),
-                "app": self.app_name,
-                "sent_at": dt.datetime.now(dt.UTC).isoformat(),
-                "events": events_to_send,
-            }
+            with self._flush_lock:
+                while True:
+                    with self._lock:
+                        if not self._buffer:
+                            return
+                        chunk = self._buffer[: self.batch_max_events]
 
-            url = f"{self.engine_url}/v1/events"
-            headers = {
-                "Authorization": f"Bearer {self.api_token}",
-                "Content-Type": "application/json",
-            }
-
-            response = self._http.post(url, json=batch, headers=headers)
-            if response.status_code == 202:
-                # Lot accepté par le moteur deedbook
-                self._buffer = self._buffer[len(events_to_send) :]
-            else:
-                logger.warning(
-                    "deedbook_sdk: rejet du lot par le moteur HTTP %d: %s",
-                    response.status_code,
-                    response.text,
-                )
+                    handled = self._send_chunk(chunk)
+                    if handled > 0:
+                        handled_ids = {ev["event_id"] for ev in chunk[:handled]}
+                        with self._lock:
+                            self._buffer = [
+                                ev for ev in self._buffer if ev["event_id"] not in handled_ids
+                            ]
+                    if handled < len(chunk):
+                        return
         except Exception as exc:
             logger.warning("deedbook_sdk: échec d'envoi du lot : %s", exc)

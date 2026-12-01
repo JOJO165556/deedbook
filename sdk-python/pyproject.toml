@@ -1,11 +1,27 @@
 [project]
 name = "deedbook-sdk"
-version = "1.0.0"
+version = "1.0.1"
 description = "Kit d'intégration deedbook - envoi d'événements d'audit sans jamais faire tomber l'hôte"
+readme = "README.md"
+license = "MIT"
 requires-python = ">=3.13"
+classifiers = [
+    "Development Status :: 4 - Beta",
+    "Intended Audience :: Developers",
+    "License :: OSI Approved :: MIT License",
+    "Programming Language :: Python :: 3",
+    "Programming Language :: Python :: 3.13",
+    "Topic :: Security",
+    "Topic :: System :: Logging",
+]
 dependencies = [
     "httpx>=0.28",
 ]
+
+[project.urls]
+Homepage = "https://github.com/JOJO165556/deedbook"
+Source = "https://github.com/JOJO165556/deedbook"
+Issues = "https://github.com/JOJO165556/deedbook/issues"
 
 [dependency-groups]
 dev = [
