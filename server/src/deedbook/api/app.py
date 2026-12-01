@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import logging
 from importlib.metadata import PackageNotFoundError
 from importlib.metadata import version as pkg_version
 
@@ -11,6 +12,8 @@ from fastapi.responses import JSONResponse
 
 from deedbook.api.errors import extract_validation_errors
 from deedbook.api.routes import router
+
+logger = logging.getLogger("deedbook.api")
 
 
 def _server_version() -> str:
@@ -63,11 +66,12 @@ def create_app() -> FastAPI:
                 conn.execute("SELECT 1")
             return {"status": "ok"}
         except Exception as exc:
+            logger.warning("Healthcheck base inaccessible: %s", exc)
             raise HTTPException(
                 status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
                 detail={
                     "error": "service_unavailable",
-                    "detail": f"Base de données inaccessible: {exc}",
+                    "detail": "Base de données inaccessible",
                 },
             ) from exc
 

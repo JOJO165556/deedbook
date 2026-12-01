@@ -206,13 +206,25 @@ def test_atk_05_orphan_database_write_detection(client):
     settings = get_settings()
     admin_dsn = settings.database_url.get_secret_value()
 
+    import io
+    from contextlib import redirect_stdout
+
+    buf = io.StringIO()
+    with redirect_stdout(buf):
+        assert add_project("monapp") == 0
+    token = (
+        [line for line in buf.getvalue().splitlines() if "Jeton d'ingestion" in line][0]
+        .split(":", 1)[1]
+        .strip()
+    )
+
     # 1. Ingestion d'un événement applicatif légitime avec correlation_id
     legit_corr_id = f"corr-{uuid.uuid4().hex[:8]}"
     batch = _make_batch(correlation_id=legit_corr_id)
     resp = client.post(
         "/v1/events",
         json=batch,
-        headers={"Authorization": "Bearer token_test_monapp"},
+        headers={"Authorization": f"Bearer {token}"},
     )
     assert resp.status_code == 202
 
@@ -271,7 +283,19 @@ def test_atk_06_malicious_script_and_sql_injection_payloads(client):
         },
     }
 
-    headers = {"Authorization": "Bearer test-atk-token"}
+    import io
+    from contextlib import redirect_stdout
+
+    buf = io.StringIO()
+    with redirect_stdout(buf):
+        assert add_project("monapp") == 0
+    token = (
+        [line for line in buf.getvalue().splitlines() if "Jeton d'ingestion" in line][0]
+        .split(":", 1)[1]
+        .strip()
+    )
+
+    headers = {"Authorization": f"Bearer {token}"}
     res = client.post("/v1/events", json=batch, headers=headers)
     assert res.status_code == 202
 
@@ -359,8 +383,20 @@ def test_atk_09_project_add_rejects_invalid_app_names():
 
 def test_atk_10_batch_replay_deduplication_and_zero_duplicate(client):
     """ATK-10 : Le rejeu d'un lot identique est idempotent et n'engendre aucun doublon."""
+    import io
+    from contextlib import redirect_stdout
+
+    buf = io.StringIO()
+    with redirect_stdout(buf):
+        assert add_project("replay-test") == 0
+    token = (
+        [line for line in buf.getvalue().splitlines() if "Jeton d'ingestion" in line][0]
+        .split(":", 1)[1]
+        .strip()
+    )
+
     batch = _make_batch(app_name="replay-test", event_count=2)
-    headers = {"Authorization": "Bearer test-atk-token"}
+    headers = {"Authorization": f"Bearer {token}"}
 
     # Premier envoi
     res1 = client.post("/v1/events", json=batch, headers=headers)

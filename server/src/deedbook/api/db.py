@@ -185,12 +185,23 @@ def search_events(
     return total, events
 
 
+class UnknownTokenError(PermissionError):
+    """Jeton d'ingestion inconnu."""
+
+
+class DisabledAppError(PermissionError):
+    """Application enregistrée mais désactivée."""
+
+
+class AppMismatchError(PermissionError):
+    """Le nom d'application ne correspond pas au jeton fourni."""
+
+
 def authenticate_app_token(conn: psycopg.Connection, token: str, app_name: str) -> bool:
     """Vérifie le jeton applicatif (hash SHA-256) contre les applications enregistrées.
 
-    Retourne True si l'application est inconnue (acceptée avec le drapeau untrusted_app),
-    False si le jeton correspond à l'application active déclarée.
-    Lève PermissionError si l'application enregistrée a été désactivée.
+    Ordre strict : existence du jeton -> état actif -> correspondance du nom d'app.
+    Retourne False (application de confiance) ou lève une exception dédiée.
     """
     token_hash = hashlib.sha256(token.encode("utf-8")).hexdigest()
     row = conn.execute(
@@ -199,14 +210,14 @@ def authenticate_app_token(conn: psycopg.Connection, token: str, app_name: str) 
     ).fetchone()
 
     if row is None:
-        return True
+        raise UnknownTokenError("Jeton d'ingestion invalide ou révoqué")
 
     registered_name, is_active = row
     if not is_active:
-        raise PermissionError("Application désactivée")
+        raise DisabledAppError("Jeton d'ingestion invalide ou révoqué")
 
     if registered_name != app_name:
-        return True
+        raise AppMismatchError("Nom d'application non autorisé pour ce jeton")
 
     return False
 
