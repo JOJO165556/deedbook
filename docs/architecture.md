@@ -190,7 +190,7 @@ sequenceDiagram
         end
     end
 
-    API-->>SDK: 202 Accepted {batch_id, received_count, untrusted_app}
+    API-->>SDK: 202 Accepted {batch_id, received_count}
 ```
 
 ### Mécanismes clés de l'ingestion
