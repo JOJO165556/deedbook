@@ -169,3 +169,9 @@ Un test par scénario, exécutable et reproductible :
 À revoir avant V1 : ajout des scénarios liés au chaînage (rejeu de lots,
 troncature de fin de chaîne), à la conservation (purge contrôlée) et aux
 modules activables (un module inactif ne doit exposer aucune route).
+
+## 7. Frontières d'accès et déploiement (v1.0.1)
+
+- **Qui écrit** : uniquement les applications enregistrées (`deedbook project add <nom>`) disposant d'un jeton actif correspondant au champ `app` du lot. Tout jeton inconnu ou désactivé reçoit `401` ; tout jeton valide associé à un autre nom d'application reçoit `403` sans lister les applications existantes.
+- **Qui lit** : uniquement le porteur du jeton d'administration (`DEEDBOOK_ADMIN_TOKEN`) via `GET /v1/events` et `GET /v1/events/{event_id}` (connexion sous le rôle `deedbook_read`). Un jeton d'ingestion n'a aucun droit de lecture. Le secret unique d'administration pour toute la lecture est une limite assumée de la v1 (des jetons de lecture par application sont prévus en évolution).
+- **Reverse proxy recommandé en production** : placer l'API derrière un reverse proxy appliquant une limitation de débit (rate limiting) sur les échecs d'authentification (`401`/`403`) et un plafond de taille de requête cohérent avec la limite applicative de 256 Ko par lot.

@@ -53,3 +53,9 @@ Avant de soumettre un rapport, veuillez consulter le [Modèle de menace](docs/mo
 * Compromission conjointe par un attaquant disposant d'un accès administrateur total (root / superutilisateur PostgreSQL) ET de la clé privée de signature Ed25519 du serveur (scénario ATK-04).
 * Événements falsifiés directement en base sans passer par le moteur d'audit lorsqu'aucun ancrage externe ou rapprochement pgAudit n'est activé (limite connue de conception, voir le modèle de menace).
 * Ingénierie sociale ou hameçonnage.
+
+## Limites connues (v1.0.x)
+
+* **Authentification d'ingestion (à partir de `1.0.1`)** : le serveur applique le rejet strict par défaut (`401` sur jeton inconnu ou désactivé, `403` sur nom d'application non autorisé pour ce jeton). Les lignes historiques portant `untrusted_app = true` issues de versions antérieures (`1.0.0`) restent immuables en base et doivent être considérées comme non fiables.
+* **Séparation lecture / écriture** : les jetons d'ingestion (`dbk_...`) ne donnent aucun accès en lecture. Toute la consultation (`GET /v1/events`) repose en `1.0.x` sur un secret unique (`DEEDBOOK_ADMIN_TOKEN`), limite assumée de la v1 avant l'ajout de jetons de lecture par application.
+* **Rotation de la clé de signature (`DEEDBOOK_SIGNING_KEY`)** : en `1.0.x`, `deedbook verify` ne vérifie qu'avec la clé courante (`DEEDBOOK_SIGNING_KEY`). La prise en charge d'un `key_id` et d'un trousseau de clés publiques historiques est prévue pour la `1.1` (voir issue #11) ; lors de cet ajout, les lots historiques sans `key_id` resteront interprétés comme signés par la clé initiale (compatibilité arrière).
