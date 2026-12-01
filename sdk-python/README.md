@@ -1,15 +1,20 @@
 # deedbook-sdk (Python)
 
-Kit d'intégration côté application. Couche mince au-dessus de l'API du
-moteur : propagation de l'identifiant de corrélation, envoi par lots, file
-locale en cas de panne, masquage des champs sensibles.
+Kit d'intégration côté application. Couche mince au-dessus de l'API du moteur : propagation de l'identifiant de corrélation, envoi par lots, file locale en cas de panne, masquage des champs sensibles.
+
+## Prérequis
+
+Enregistre l'application côté serveur avant d'émettre des événements :
+
+```bash
+deedbook project add mon-application
+```
 
 ## Contrat
 
 - **Zéro plantage hôte** : aucune exception ne remonte vers l'application.
-- Envoi asynchrone, délais courts ; file locale durable + rejeu sans doublon
-  (clé d'idempotence par événement).
-- Masquage des champs déclarés sensibles avant stockage.
+- **Rejets permanents (`400`, `401`, `403`, `422`)** : `401/403` signifie que les événements du lot sont perdus, corrige la configuration (`api_token`, `app_name`). Ces lots ne restent pas bloqués dans le buffer.
+- **Erreurs temporaires (`408`, `429`, `5xx`, réseau)** : les événements restent en file (bornée par `max_buffer_events`) pour réessai.
+- **Observabilité des pertes** : `client.dropped_events` expose le nombre d'événements abandonnés, et le callback optionnel `on_drop(events, reason)` est appelé à chaque abandon.
 
-L'interface HTTP du moteur reste le contrat de référence - un script peut
-l'appeler directement sans ce SDK.
+L'interface HTTP du moteur reste le contrat de référence : un script peut l'appeler directement sans ce SDK.
