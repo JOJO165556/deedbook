@@ -115,10 +115,73 @@ jobs:
         working-directory: sdk-python
         run: uv run pytest -q --tb=short
 
+  smoke-docker:
+    name: Smoke test Docker
+    runs-on: ubuntu-latest
+    needs: lint-test
+
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_USER: deedbook
+          POSTGRES_PASSWORD: deedbook
+          POSTGRES_DB: deedbook
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U deedbook"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Build image Docker locale
+        uses: docker/build-push-action@v6
+        with:
+          context: server
+          file: server/Dockerfile
+          load: true
+          tags: deedbook:smoke
+
+      - name: Installer uv
+        uses: astral-sh/setup-uv@v4
+        with:
+          version: "0.13.10"
+
+      - name: Initialiser base et tester démarrage + ingestion
+        run: |
+          export DEEDBOOK_DATABASE_URL=postgresql://deedbook:deedbook@localhost:5432/deedbook
+          export DEEDBOOK_SIGNING_KEY=$(python3 -c 'import secrets, base64; print(base64.b64encode(secrets.token_bytes(32)).decode())')
+          export DEEDBOOK_HMAC_KEY=$(python3 -c 'import secrets, base64; print(base64.b64encode(secrets.token_bytes(32)).decode())')
+          export DEEDBOOK_ADMIN_TOKEN=$(python3 -c 'import secrets; print(secrets.token_hex(16))')
+          cd server
+          uv sync --frozen --no-dev
+          uv run deedbook init
+          TOKEN=$(uv run deedbook project add smoke | grep -oE 'dbk_[^ ]+')
+          docker run -d --name smoke --network host \
+            -e DEEDBOOK_DATABASE_URL -e DEEDBOOK_SIGNING_KEY -e DEEDBOOK_HMAC_KEY -e DEEDBOOK_ADMIN_TOKEN \
+            deedbook:smoke
+          READY=0
+          for i in $(seq 1 15); do
+            if curl -fs http://localhost:8000/health; then READY=1; break; fi
+            sleep 2
+          done
+          if [ "$READY" -ne 1 ]; then docker logs smoke; exit 1; fi
+          NOW=$(python3 -c 'import datetime as dt; print(dt.datetime.now(dt.UTC).isoformat())')
+          BID=$(python3 -c 'import uuid; print(uuid.uuid4())')
+          EID=$(python3 -c 'import uuid; print(uuid.uuid4())')
+          CODE=$(curl -s -o /tmp/ingest.out -w "%{http_code}" -X POST http://localhost:8000/v1/events \
+            -H "Authorization: Bearer $TOKEN" -H "Content-Type: application/json" \
+            -d "{\"schema_version\":\"1.0\",\"batch_id\":\"$BID\",\"app\":\"smoke\",\"sent_at\":\"$NOW\",\"events\":[{\"schema_version\":\"1.0\",\"event_id\":\"$EID\",\"idempotency_key\":\"smoke-test-1\",\"occurred_at\":\"$NOW\",\"origin\":{\"app\":\"smoke\"},\"action\":\"create\",\"actor\":{\"type\":\"human\",\"end_user\":\"smoke@local\"},\"resource\":{\"type\":\"record\",\"id\":\"1\",\"name\":\"smoke\"},\"result\":{\"status\":\"success\"},\"change\":{\"after\":{\"ok\":true}}}]}")
+          if [ "$CODE" -ne 202 ]; then cat /tmp/ingest.out; docker logs smoke; exit 1; fi
+
   build-push-server:
     name: Build + Push Docker (server)
     runs-on: ubuntu-latest
-    needs: lint-test
+    needs: [lint-test, smoke-docker]
     if: startsWith(github.ref, 'refs/tags/server/v')
     permissions:
       contents: write

@@ -2,6 +2,9 @@
 
 from __future__ import annotations
 
+from importlib.metadata import PackageNotFoundError
+from importlib.metadata import version as pkg_version
+
 from fastapi import FastAPI, HTTPException, Request, status
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
@@ -10,11 +13,18 @@ from deedbook.api.errors import extract_validation_errors
 from deedbook.api.routes import router
 
 
+def _server_version() -> str:
+    try:
+        return pkg_version("deedbook")
+    except PackageNotFoundError:
+        return "1.0.1"
+
+
 def create_app() -> FastAPI:
     """Crée et configure l'application FastAPI deedbook."""
     app = FastAPI(
         title="deedbook",
-        version="1.0.0",
+        version=_server_version(),
         description="Moteur d'audit et de gouvernance pour bases de données PostgreSQL",
         docs_url="/docs",
         redoc_url=None,
