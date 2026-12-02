@@ -61,7 +61,7 @@ cp .env.example .env
 # 3. Initialiser la base de données et les rôles
 docker compose -f deploy/docker-compose.prod.yml run --rm api deedbook init
 
-# 4. Démarrer la stack de production (image épinglée 1.0.0)
+# 4. Démarrer la stack de production (image épinglée 1.0.1)
 docker compose -f deploy/docker-compose.prod.yml up -d
 ```
 
@@ -86,15 +86,17 @@ uv run deedbook serve --port 8000
 
 ## Intégration dans vos applications (SDK)
 
-Le paquet `deedbook-sdk` s'installe directement depuis le dépôt git ou un dossier local afin de garantir l'intégrité de la source (non publié sur PyPI pour prévenir les attaques par substitution de nom) :
+Le paquet `deedbook-sdk` est disponible sur PyPI (ou directement depuis le dépôt git) :
 
 ```bash
-# Installation directe depuis GitHub
-pip install "deedbook-sdk @ git+https://github.com/JOJO165556/deedbook.git#subdirectory=sdk-python"
+# Installation depuis PyPI
+pip install deedbook-sdk
 
-# Ou installation depuis le sous-répertoire d'un clone local
-# pip install ./sdk-python
+# Ou installation directe depuis GitHub
+# pip install "deedbook-sdk @ git+https://github.com/JOJO165556/deedbook.git#subdirectory=sdk-python"
 ```
+
+Utilise `AuditClient` pour les applications synchrones (WSGI / scripts) et `AsyncAuditClient` pour les applications asynchrones (FastAPI / ASGI).
 
 ### Intégration automatique par middleware (FastAPI)
 

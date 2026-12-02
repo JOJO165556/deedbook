@@ -100,9 +100,7 @@ requête HTTP, base de la corrélation.
 ### 2.4 Corrélation
 
 `correlation_id` : identifiant commun propagé de l'application jusqu'à la
-base (chaque requête DB exécutée dans son cadre porte le même identifiant -
-réservé à une variable de session PostgreSQL, spec V0 à détailler lors de
-l'implémentation SDK).
+base (propagé par le SDK applicatif et corrélé lors du rapprochement pgAudit).
 
 ### 2.5 Action et ressource
 

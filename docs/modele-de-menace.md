@@ -1,7 +1,7 @@
 # Modèle de menace - deedbook
 
-Version 1.0 - couvre les scénarios S1 à S6
-Statut : rédaction pour V0. Les tests d'attaque (§ plan de tests) arrivent en V1.
+Version 1.1 - couvre les scénarios S1 à S6
+Statut : tests d'attaque ATK-01 à ATK-10 implémentés et exécutés en CI (`server/tests/test_threat_model.py`).
 
 ## 1. Périmètre et hypothèses
 
@@ -69,7 +69,7 @@ Parades :
   une écriture sans événement applicatif correspondant = orpheline
 - Alerte (M6, V1)
 
-Statut : collecte pgAudit disponible, détection à implémenter en V1.
+Statut : collecte pgAudit et rapprochement implémentés via `deedbook reconcile` (ATK-05).
 
 ### S3 - Erreur d'administration (mauvais droit accordé)
 
@@ -108,10 +108,9 @@ Scénario : quelqu'un modifie une ligne d'audit directement en base.
 Parades :
 
 - Triggers d'immutabilité (UPDATE/DELETE/TRUNCATE bloqués, même admin)
-- Chaînage cryptographique SHA-256 + signature des lots : prévu V1, champs
-  `integrity_seq`, `event_hash`, `prev_hash` déjà dans le schéma
-- `deedbook verify` : commande de vérification, stub en place
-- Ancrage externe des empreintes : évolution post-V3
+- Chaînage cryptographique SHA-256 + signature Ed25519 des lots avec `key_id` (`integrity_seq`, `event_hash`, `prev_hash`)
+- `deedbook verify` : vérification complète de la chaîne et des signatures (avec support de `DEEDBOOK_PREVIOUS_SIGNING_KEYS`)
+- Ancrage externe des empreintes via `deedbook anchor`
 
 Limite assumée : qui contrôle serveur + clés peut reconstruire une chaîne
 cohérente. Limite assumée et documentée.
