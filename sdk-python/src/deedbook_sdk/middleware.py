@@ -2,13 +2,14 @@
 
 from __future__ import annotations
 
+import inspect
 import logging
 import uuid
 from collections.abc import Callable
 from typing import TYPE_CHECKING, Any
 
 if TYPE_CHECKING:
-    from deedbook_sdk.client import AuditClient
+    from deedbook_sdk.client import AsyncAuditClient, AuditClient
 
 logger = logging.getLogger("deedbook_sdk.middleware")
 
@@ -23,7 +24,7 @@ class DeedbookASGIMiddleware:
     def __init__(
         self,
         app: Any,
-        client: AuditClient,
+        client: AuditClient | AsyncAuditClient,
         *,
         exclude_paths: list[str] | None = None,
     ) -> None:
@@ -89,7 +90,9 @@ class DeedbookASGIMiddleware:
                         "app": self.client.app_name,
                     },
                 }
-                self.client.emit(event)
+                maybe_coro = self.client.emit(event)
+                if inspect.isawaitable(maybe_coro):
+                    await maybe_coro
             except Exception as exc:
                 logger.error("DeedbookASGIMiddleware: exception interceptée : %s", exc)
 
@@ -103,7 +106,7 @@ class DeedbookWSGIMiddleware:
     def __init__(
         self,
         app: Any,
-        client: AuditClient,
+        client: AuditClient | AsyncAuditClient,
         *,
         exclude_paths: list[str] | None = None,
     ) -> None:

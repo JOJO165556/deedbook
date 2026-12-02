@@ -3,7 +3,7 @@ import json
 import httpx
 import pytest
 
-from deedbook_sdk import AuditClient, disable, enable
+from deedbook_sdk import AsyncAuditClient, AuditClient, disable, enable
 
 
 @pytest.fixture(autouse=True)
@@ -257,3 +257,39 @@ def test_413_partial_split_does_not_resend_completed_half():
     client.flush()
     assert client.pending_count == 0
     assert sent_seqs == [[0, 1, 2, 3], [0, 1], [2, 3], [2, 3]]
+
+
+def test_async_client_emit_flush_4xx_413_and_retry():
+    import asyncio
+
+    async def run() -> None:
+        calls: list[int] = []
+
+        async def handler(request: httpx.Request) -> httpx.Response:
+            body = json.loads(request.content.decode("utf-8"))
+            n = len(body["events"])
+            calls.append(n)
+            if len(calls) == 1:
+                return httpx.Response(422, json={"error": "validation_failed"})
+            if len(calls) == 2:
+                return httpx.Response(503, json={"error": "unavailable"})
+            return httpx.Response(202, json={"batch_id": "b", "received_count": n})
+
+        async with AsyncAuditClient(
+            "http://engine.local:8000",
+            "token",
+            app_name="monapp",
+            http_client=httpx.AsyncClient(transport=httpx.MockTransport(handler)),
+        ) as client:
+            await client.emit({"action": "create", "result": {"status": "success"}})
+            await client.flush()
+            assert client.dropped_events == 1
+            assert client.pending_count == 0
+
+            await client.emit({"action": "create", "result": {"status": "success"}})
+            await client.flush()
+            assert client.pending_count == 1
+
+        assert calls == [1, 1, 1]
+
+    asyncio.run(run())
