@@ -1,0 +1,62 @@
+name: Rapport de bug
+description: Signaler une anomalie ou un comportement inattendu dans Deedbook (hors faille de sécurité)
+title: "[Bug]: "
+labels: ["bug"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Merci de prendre le temps de signaler ce problème.
+        **Attention** : s'il s'agit d'une vulnérabilité de sécurité, n'ouvrez pas d'issue publique et suivez la procédure dans `SECURITY.md`.
+  - type: dropdown
+    id: component
+    attributes:
+      label: Composant concerné
+      options:
+        - Serveur / API (`server`)
+        - CLI (`deedbook`)
+        - SDK Python (`sdk-python`)
+        - Migrations SQL / Base de données
+        - Documentation / Docker
+    validations:
+      required: true
+  - type: input
+    id: version
+    attributes:
+      label: Version ou commit
+      description: Exemple : v1.1.0, ou hash du commit sur main
+      placeholder: "v1.1.0"
+    validations:
+      required: true
+  - type: textarea
+    id: description
+    attributes:
+      label: Description du bug
+      description: Expliquez clairement ce qui ne fonctionne pas.
+    validations:
+      required: true
+  - type: textarea
+    id: reproduction
+    attributes:
+      label: Étapes pour reproduire
+      description: Commandes, extrait de code ou configuration permettant de reproduire l'anomalie.
+      placeholder: |
+        1. ...
+        2. ...
+    validations:
+      required: true
+  - type: textarea
+    id: expected
+    attributes:
+      label: Comportement attendu
+    validations:
+      required: true
+  - type: textarea
+    id: environment
+    attributes:
+      label: Environnement
+      description: OS, version de Python, version de PostgreSQL, mode d'exécution (Docker ou local).
+      placeholder: |
+        - OS : Ubuntu 24.04
+        - Python : 3.13
+        - PostgreSQL : 16

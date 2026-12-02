@@ -1,0 +1,33 @@
+name: Demande de fonctionnalité
+description: Proposer une amélioration ou une nouvelle fonctionnalité pour Deedbook
+title: "[Feature]: "
+labels: ["enhancement"]
+body:
+  - type: textarea
+    id: problem
+    attributes:
+      label: Besoin ou problème à résoudre
+      description: Décrivez le cas d'usage ou la limite actuelle rencontrée.
+    validations:
+      required: true
+  - type: textarea
+    id: solution
+    attributes:
+      label: Solution souhaitée
+      description: Comment imaginez-vous cette fonctionnalité (API, CLI, SDK, modèle de données) ?
+    validations:
+      required: true
+  - type: textarea
+    id: alternatives
+    attributes:
+      label: Alternatives envisagées
+      description: Avez-vous exploré d'autres approches ou contournements ?
+    validations:
+      required: false
+  - type: textarea
+    id: security_impact
+    attributes:
+      label: Impact sur le modèle de menace / la sécurité
+      description: Cette évolution modifie-t-elle les rôles PostgreSQL, le chaînage, le masquage ou les surfaces exposées ?
+    validations:
+      required: false
