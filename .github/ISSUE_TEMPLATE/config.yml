@@ -1,0 +1,5 @@
+blank_issues_enabled: true
+contact_links:
+  - name: Signaler une vulnérabilité de sécurité
+    url: https://github.com/JOJO165556/deedbook/security/advisories/new
+    about: Ne créez jamais d'issue publique pour une faille de sécurité. Utilisez le signalement privé (voir SECURITY.md).

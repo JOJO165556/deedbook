@@ -8,9 +8,9 @@ La sécurité et la détection d'altération sont la raison d'être de Deedbook.
 
 Ne créez pas de ticket ou d'issue publique sur GitHub pour signaler une vulnérabilité.
 
-Veuillez utiliser l'un des canaux suivants :
-1. **GitHub Security Advisories** : ouvrez un rapport privé via l'onglet [Security / Advisories](https://github.com/JOJO165556/deedbook/security/advisories/new) du dépôt GitHub (méthode privilégiée lorsque le signalement privé est actif).
-2. **Courriel direct** : écrivez à `hounkpatijosue2020@gmail.com` avec pour objet `[SECURITY] Vulnérabilité Deedbook`.
+Veuillez utiliser en priorité le canal privé GitHub, ou le courriel en secours :
+1. **Private vulnerability reporting (GitHub, canal privilégié)** : ouvrez un rapport confidentiel via l'onglet [Security / Advisories](https://github.com/JOJO165556/deedbook/security/advisories/new) du dépôt GitHub.
+2. **Courriel (en secours)** : si le canal privé GitHub n'est pas utilisable, écrivez à `hounkpatijosue2020@gmail.com` avec pour objet `[SECURITY] Vulnérabilité Deedbook`.
 
 Veuillez inclure dans votre rapport :
 * La version de Deedbook concernée (serveur ou SDK) ou le commit de la branche `main`.
