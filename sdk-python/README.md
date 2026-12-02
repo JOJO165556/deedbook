@@ -12,6 +12,7 @@ deedbook project add mon-application
 
 ## Contrat
 
+- **Client synchrone et asynchrone** : utilise `AuditClient` pour le code synchrone et `AsyncAuditClient` (`async with AsyncAuditClient(...)` / `await client.emit(...)`) pour les applications ASGI (FastAPI, Starlette).
 - **Zéro plantage hôte** : aucune exception ne remonte vers l'application.
 - **Rejets permanents (`400`, `401`, `403`, `422`)** : `401/403` signifie que les événements du lot sont perdus, corrige la configuration (`api_token`, `app_name`). Ces lots ne restent pas bloqués dans le buffer.
 - **Erreurs temporaires (`408`, `429`, `5xx`, réseau)** : les événements restent en file (bornée par `max_buffer_events`) pour réessai.
