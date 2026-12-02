@@ -61,7 +61,7 @@ cp .env.example .env
 # 3. Initialiser la base de données et les rôles
 docker compose -f deploy/docker-compose.prod.yml run --rm api deedbook init
 
-# 4. Démarrer la stack de production (image épinglée 1.0.1)
+# 4. Démarrer la stack de production (image épinglée 1.1.0)
 docker compose -f deploy/docker-compose.prod.yml up -d
 ```
 
