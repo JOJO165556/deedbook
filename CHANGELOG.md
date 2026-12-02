@@ -1,5 +1,15 @@
 # Changelog
 
+## server/v1.1.0
+
+- **Rotation de clé de signature (`key_id`)** : ajout de la colonne `key_id` sur `deedbook.audit_batches` (`0004_batch_key_id.sql`) et prise en charge de `DEEDBOOK_PREVIOUS_SIGNING_KEYS` (graines ou clés publiques `pub:<base64>`) dans `deedbook verify`, avec compatibilité arrière pour les lots `1.0.x` sans `key_id`.
+- **Sécurité & observabilité** : filtrage des séparateurs Unicode dans les logs d'authentification et journalisation des en-têtes `Authorization` absents ou vides.
+
+## sdk/v1.1.0
+
+- **Client asynchrone natif (`AsyncAuditClient`)** : client basé sur `httpx.AsyncClient` (`async with`, `await client.emit(...)`, `await client.flush()`, `asyncio.Lock`).
+- **Support ASGI** : `DeedbookASGIMiddleware` accepte désormais `AuditClient` et `AsyncAuditClient`.
+
 ## server/v1.0.1
 
 ### Changements incompatibles

@@ -20,7 +20,7 @@ def _server_version() -> str:
     try:
         return pkg_version("deedbook")
     except PackageNotFoundError:
-        return "1.0.1"
+        return "1.1.0"
 
 
 def create_app() -> FastAPI:
