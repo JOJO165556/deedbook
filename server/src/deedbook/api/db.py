@@ -9,7 +9,7 @@ import psycopg
 from psycopg import sql
 from psycopg.types.json import Jsonb
 
-from deedbook.chain import GENESIS_HASH, compute_event_hash, sign_batch
+from deedbook.chain import GENESIS_HASH, compute_event_hash, compute_key_id, sign_batch
 from deedbook.config import get_settings
 
 
@@ -260,16 +260,17 @@ def insert_batch(
                 "last_hash": events_data[-1]["event_hash"],
             }
             batch_data["signature"] = sign_batch(meta, signing_key_b64)
+            batch_data["key_id"] = compute_key_id(signing_key_b64)
 
         # ON CONFLICT DO NOTHING sans cible évite d'exiger le privilège SELECT
         # sur les colonnes cibles pour le rôle deedbook_ingest (principe du moindre privilège).
         res = conn.execute(
             """
             INSERT INTO deedbook.audit_batches (
-                batch_id, app, schema_version, sent_at, event_count, signature
+                batch_id, app, schema_version, sent_at, event_count, signature, key_id
             ) VALUES (
                 %(batch_id)s, %(app)s, %(schema_version)s,
-                %(sent_at)s, %(event_count)s, %(signature)s
+                %(sent_at)s, %(event_count)s, %(signature)s, %(key_id)s
             ) ON CONFLICT DO NOTHING RETURNING 1
             """,
             {
@@ -279,6 +280,7 @@ def insert_batch(
                 "sent_at": batch_data.get("sent_at"),
                 "event_count": len(events_data),
                 "signature": batch_data.get("signature"),
+                "key_id": batch_data.get("key_id"),
             },
         ).fetchone()
 
