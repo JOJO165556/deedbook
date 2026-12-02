@@ -10,6 +10,7 @@ from typing import Any
 
 import psycopg
 from cryptography.exceptions import InvalidSignature
+from cryptography.hazmat.primitives import serialization
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey, Ed25519PublicKey
 
 GENESIS_HASH = "0" * 64
@@ -70,8 +71,28 @@ def _batch_signing_payload(meta: dict[str, Any]) -> bytes:
     ).encode()
 
 
+def _public_key_from_b64(key_b64: str) -> Ed25519PublicKey:
+    """Charge une clé publique Ed25519 depuis une graine privée ou `pub:<base64>`."""
+    if key_b64.startswith("pub:"):
+        raw_pub = base64.b64decode(key_b64.removeprefix("pub:"))
+        return Ed25519PublicKey.from_public_bytes(raw_pub)
+    raw = base64.b64decode(key_b64)
+    priv = Ed25519PrivateKey.from_private_bytes(raw)
+    return priv.public_key()
+
+
+def compute_key_id(signing_key_b64: str) -> str:
+    """Calcule l'empreinte stable (16 car. hex) de la clé publique Ed25519."""
+    pub = _public_key_from_b64(signing_key_b64)
+    pub_bytes = pub.public_bytes(
+        serialization.Encoding.Raw,
+        serialization.PublicFormat.Raw,
+    )
+    return hashlib.sha256(pub_bytes).hexdigest()[:16]
+
+
 def sign_batch(meta: dict[str, Any], signing_key_b64: str) -> bytes:
-    """Signe les métadonnées d'un lot avec la clé privée Ed25519 (64 octets)."""
+    """Signe les métadonnées d'un lot avec la clé privée Ed25519 (32 octets)."""
     raw_seed = base64.b64decode(signing_key_b64)
     priv_key = Ed25519PrivateKey.from_private_bytes(raw_seed)
     payload = _batch_signing_payload(meta)
@@ -81,9 +102,7 @@ def sign_batch(meta: dict[str, Any], signing_key_b64: str) -> bytes:
 def verify_batch_signature(meta: dict[str, Any], signature: bytes, signing_key_b64: str) -> bool:
     """Vérifie la signature Ed25519 d'un lot d'audit."""
     try:
-        raw_seed = base64.b64decode(signing_key_b64)
-        priv_key = Ed25519PrivateKey.from_private_bytes(raw_seed)
-        pub_key: Ed25519PublicKey = priv_key.public_key()
+        pub_key = _public_key_from_b64(signing_key_b64)
         pub_key.verify(signature, _batch_signing_payload(meta))
         return True
     except (InvalidSignature, ValueError, KeyError):
@@ -105,6 +124,7 @@ def verify_chain(
     signing_key_b64: str | None = None,
     from_seq: int | None = None,
     from_hash: str | None = None,
+    previous_keys_b64: list[str] | None = None,
 ) -> VerifyReport:
     """Parcourt le journal d'audit et vérifie la chaîne SHA-256 et les signatures Ed25519.
 
@@ -204,9 +224,16 @@ def verify_chain(
         report.events_verified += 1
 
     # 2. Vérification des lots
+    keyring: dict[str, str] = {}
+    ordered_keys: list[str] = []
+    for k in [signing_key_b64, *(previous_keys_b64 or [])]:
+        if k:
+            ordered_keys.append(k)
+            keyring[compute_key_id(k)] = k
+
     batches_cursor = conn.execute(
         """
-        SELECT b.batch_id, b.app, b.schema_version, b.event_count, b.signature,
+        SELECT b.batch_id, b.app, b.schema_version, b.event_count, b.signature, b.key_id,
                min(e.integrity_seq), max(e.integrity_seq),
                (SELECT event_hash FROM deedbook.audit_events
                 WHERE integrity_seq = min(e.integrity_seq)),
@@ -215,7 +242,7 @@ def verify_chain(
                count(e.event_id)
         FROM deedbook.audit_batches b
         LEFT JOIN deedbook.audit_events e ON b.batch_id = e.batch_id
-        GROUP BY b.batch_id, b.app, b.schema_version, b.event_count, b.signature
+        GROUP BY b.batch_id, b.app, b.schema_version, b.event_count, b.signature, b.key_id
         ORDER BY min(e.integrity_seq) ASC NULLS LAST
         """
     )
@@ -226,6 +253,7 @@ def verify_chain(
             s_ver,
             count,
             sig,
+            key_id,
             first_seq,
             last_seq,
             first_hash,
@@ -240,7 +268,7 @@ def verify_chain(
                 f"Incohérence du lot {b_id}: event_count={count} != événements réels={actual_count}"
             )
 
-        if signing_key_b64 and sig and first_seq is not None:
+        if ordered_keys and sig and first_seq is not None:
             meta = {
                 "batch_id": str(b_id),
                 "app": app,
@@ -252,8 +280,16 @@ def verify_chain(
                 "last_hash": last_hash,
             }
             sig_bytes = bytes(sig)
-            if not verify_batch_signature(meta, sig_bytes, signing_key_b64):
-                report.is_valid = False
-                report.errors.append(f"Signature invalide pour le lot {b_id}")
+            if key_id is not None:
+                matched_key = keyring.get(key_id)
+                if not matched_key or not verify_batch_signature(meta, sig_bytes, matched_key):
+                    report.is_valid = False
+                    report.errors.append(f"Signature invalide pour le lot {b_id}")
+            else:
+                # Compatibilité arrière : les lots antérieurs sans key_id sont vérifiés
+                # contre la clé courante ou les clés historiques fournies.
+                if not any(verify_batch_signature(meta, sig_bytes, k) for k in ordered_keys):
+                    report.is_valid = False
+                    report.errors.append(f"Signature invalide pour le lot {b_id}")
 
     return report

@@ -237,3 +237,110 @@ def test_atk_01_and_02_and_03_immutability():
             conn.execute("TRUNCATE deedbook.audit_events")
         assert "écriture interdite" in str(exc_truncate.value).lower()
         conn.rollback()
+
+
+def test_key_rotation_with_key_id_and_legacy_null():
+    import base64
+    import secrets
+
+    from cryptography.hazmat.primitives import serialization
+    from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
+
+    from deedbook.api.db import insert_batch
+    from deedbook.chain import compute_key_id
+
+    key1 = base64.b64encode(secrets.token_bytes(32)).decode()
+    key2 = base64.b64encode(secrets.token_bytes(32)).decode()
+    pub1_raw = (
+        Ed25519PrivateKey.from_private_bytes(base64.b64decode(key1))
+        .public_key()
+        .public_bytes(serialization.Encoding.Raw, serialization.PublicFormat.Raw)
+    )
+    pub1_prefixed = "pub:" + base64.b64encode(pub1_raw).decode()
+    assert compute_key_id(key1) == compute_key_id(pub1_prefixed)
+
+    now = dt.datetime.now(dt.UTC)
+    with connect(database_url()) as conn:
+        # Nettoyer d'éventuelles données d'autres tests pour isoler la vérification
+        b1_id = str(uuid.uuid4())
+        b2_id = str(uuid.uuid4())
+        ev1 = {
+            "event_id": str(uuid.uuid4()),
+            "schema_version": "1.0",
+            "idempotency_key": f"rot1_{uuid.uuid4().hex[:8]}",
+            "occurred_at": now,
+            "actor_end_user": "u1",
+            "actor_type": "human",
+            "actor_role": None,
+            "service_account": None,
+            "component": "api",
+            "ip": None,
+            "session_id": None,
+            "request_id": None,
+            "correlation_id": None,
+            "action": "create",
+            "resource_type": "record",
+            "resource_name": "users",
+            "resource_id": "1",
+            "result_status": "success",
+            "result_code": None,
+            "result_message": None,
+            "change_before": None,
+            "change_after": {"a": 1},
+        }
+        ev2 = {
+            **ev1,
+            "event_id": str(uuid.uuid4()),
+            "idempotency_key": f"rot2_{uuid.uuid4().hex[:8]}",
+        }
+
+        insert_batch(
+            conn,
+            {"batch_id": b1_id, "app": "rot-app", "schema_version": "1.0", "sent_at": now},
+            [ev1],
+            untrusted_app=False,
+            signing_key_b64=key1,
+        )
+        insert_batch(
+            conn,
+            {"batch_id": b2_id, "app": "rot-app", "schema_version": "1.0", "sent_at": now},
+            [ev2],
+            untrusted_app=False,
+            signing_key_b64=key2,
+        )
+
+        from deedbook.config import get_settings
+
+        env_key = get_settings().signing_key.get_secret_value()
+
+        # Sans l'ancienne clé : le lot signé par key1 échoue
+        report_no_old = verify_chain(conn, signing_key_b64=key2, previous_keys_b64=[env_key])
+        assert report_no_old.is_valid is False
+        assert any(b1_id in err for err in report_no_old.errors)
+        assert not any(b2_id in err for err in report_no_old.errors)
+
+        # Avec l'ancienne clé (privée ou pub:<base64>) : les deux lots passent
+        report_with_old = verify_chain(
+            conn, signing_key_b64=key2, previous_keys_b64=[pub1_prefixed, env_key]
+        )
+        assert report_with_old.is_valid is True
+
+        # Simuler un lot historique 1.0.x (key_id = NULL) : toujours vérifiable
+        conn.execute("ALTER TABLE deedbook.audit_batches DISABLE TRIGGER audit_batches_immutable")
+        try:
+            conn.execute(
+                "UPDATE deedbook.audit_batches SET key_id = NULL WHERE batch_id = %s",
+                (b1_id,),
+            )
+            report_legacy = verify_chain(
+                conn, signing_key_b64=key2, previous_keys_b64=[pub1_prefixed, env_key]
+            )
+            assert report_legacy.is_valid is True
+        finally:
+            conn.execute(
+                "UPDATE deedbook.audit_batches SET key_id = %s WHERE batch_id = %s",
+                (compute_key_id(key1), b1_id),
+            )
+            conn.execute(
+                "ALTER TABLE deedbook.audit_batches ENABLE TRIGGER audit_batches_immutable"
+            )

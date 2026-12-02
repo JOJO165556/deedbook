@@ -44,6 +44,7 @@ class Settings(BaseSettings):
 
     database_url: SecretStr = Field(min_length=1)
     signing_key: SecretStr = Field(min_length=1)
+    previous_signing_keys: SecretStr | None = None
     hmac_key: SecretStr = Field(min_length=1)
     admin_token: SecretStr = Field(min_length=1)
     ingest_url: SecretStr | None = None

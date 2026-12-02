@@ -135,9 +135,17 @@ def cmd_verify(_args: argparse.Namespace) -> int:
 
     settings = get_settings()
     signing_key = settings.signing_key.get_secret_value() if settings.signing_key else None
+    prev_raw = (
+        settings.previous_signing_keys.get_secret_value() if settings.previous_signing_keys else ""
+    )
+    previous_keys = [k.strip() for k in prev_raw.split(",") if k.strip()]
 
     with connect(database_url()) as conn:
-        report = verify_chain(conn, signing_key_b64=signing_key)
+        report = verify_chain(
+            conn,
+            signing_key_b64=signing_key,
+            previous_keys_b64=previous_keys,
+        )
 
     print(f"Événements vérifiés : {report.events_verified}")
     print(f"Lots vérifiés       : {report.batches_verified}")
