@@ -1,8 +1,7 @@
 # Rapport de fiabilité : Deedbook
 
-- **Date** : 2026-12-01 (UTC)
-- **Version testée** : `server/v1.0.1` + `sdk/v1.0.1` (`deedbook-sdk 1.0.1`)
-- **Image Docker** : `ghcr.io/jojo165556/deedbook:v1.0.1` (`sha256:9e0c0f27389a5009176ecb07dc3eb1cb2e750fe923aabb36348c003e5f7a15dd`)
+- **Date** : 2026-12-02 (UTC)
+- **Versions** : banc complet exécuté sur `server/v1.0.1` + `sdk/v1.0.1` (`ghcr.io/jojo165556/deedbook:v1.0.1`, `sha256:9e0c0f27389a5009176ecb07dc3eb1cb2e750fe923aabb36348c003e5f7a15dd`), complété par `server/v1.1.0` (`sha256:709f8ce2f94220fde838d3b31443821694af8ebd5fa1091b1bf9223860ec75f6`) et `deedbook-sdk 1.1.0` (rotation `key_id` + `AsyncAuditClient`)
 - **Environnement** : Linux (Docker), PostgreSQL 16 (base Deedbook), PostgreSQL 18 (Pagila), PostgreSQL 16 (Conduit/RealWorld), Python 3.13
 
 ## 1. Banc d'essai applicatif et base de données
@@ -21,7 +20,7 @@
 | 4 | Mauvaise clé API / timeout réseau côté SDK `1.0.1` | **Réussi** | Aucune exception vers l'hôte : `401` purgé immédiatement (`dropped=1`, `pending=0`), port fermé absorbé en `62.6 ms` (`send_timeout=0.5s`, `pending=1`, `dropped=0`). |
 | 5 | 80 requêtes parallèles | **Réussi** | `80/80` `HTTP 202` en `10.00 s` (`40` workers), `0` trou et `0` doublon dans `integrity_seq`, `deedbook verify` `rc=0` en `1.96 s`. |
 | 6 | `pg_dump` puis restauration | **Réussi** | Dump/restore PostgreSQL 16 validé par `deedbook verify` (`rc=0` en `2.66 s`). |
-| 7 | Rotation des clés de signature | **Limite connue** | L'historique antérieur reste vérifiable avec la clé d'origine (`rc=0`) ; la vérification multi-clés après rotation n'est pas encore prise en charge (cible `1.1`). |
+| 7 | Rotation des clés de signature | **Réussi (`1.1.0`)** | Support de `key_id` + `DEEDBOOK_PREVIOUS_SIGNING_KEYS` (graines ou clés publiques `pub:<base64>`) validé en suite automatisée (`test_key_rotation_with_key_id_and_legacy_null`, `92 passed`) avec compatibilité arrière pour les lots `1.0.x` sans `key_id`. |
 | 8 | 100 000 événements | **Réussi** | `1 000` lots de `100` événements (`8` workers) : `1 000/1 000` en `HTTP 202` (`0` erreur) en `258.48 s` (`386.9 ev/s`), latence par lot `avg=2 059 ms`, `p50=1 986 ms`, `p95=3 081 ms`. `deedbook verify` sur `100 086` événements (`1 086` lots) : `rc=0` en `106.74 s`. L'ingestion est sérialisée par un verrou unique sur `chain_state`, ce qui borne le débit maximal à cette architecture. |
 | 9 | Troncature de fin de chaîne | **Limite connue** | Suppression du dernier événement et de son lot : `deedbook verify` seul retourne `rc=0` car aucun `prev_hash` n'est rompu. Détectable uniquement avec ancrage externe régulier (`deedbook anchor`) ou point de contrôle externe. |
 | 10 | Réécriture complète de la chaîne sans clé Ed25519 | **Réussi** | Chaîne SHA-256 intégralement recalculée depuis le genesis sans la clé de signature : `deedbook verify` retourne `rc=1` et signale `Signature invalide pour le lot ...` sur tous les lots (`7/7`). |
@@ -32,4 +31,3 @@
 - **Rapprochement pgAudit (`deedbook reconcile`) sur base tierce** : non validé sur Pagila (image sans `pgaudit`).
 - **Ancrage externe (`deedbook anchor`)** : non testé contre un serveur RFC 3161 / HTTP tiers en conditions réelles.
 - **Multi-projets et très gros volumes** : tests menés jusqu'à `100 086` événements sur une chaîne unique ; comportements au-delà du million d'événements et sous contention multi-applications non mesurés.
-- **Rotation de clés (`key_id`)** : non implémentée en `1.0.x` (prévue en `1.1`).
