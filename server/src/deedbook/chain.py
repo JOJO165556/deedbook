@@ -208,7 +208,8 @@ def verify_chain(
         if stored_prev != expected_prev:
             report.is_valid = False
             report.errors.append(
-                f"Rupture de prev_hash à seq={seq}: attendu {expected_prev}, trouvé {stored_prev}"
+                f"Rupture de prev_hash à seq={seq}: "
+                f"attendu {expected_prev[:12]}, trouvé {stored_prev[:12]}"
             )
 
         calculated_hash = compute_event_hash(ev_dict, stored_prev, seq)
@@ -216,7 +217,7 @@ def verify_chain(
             report.is_valid = False
             report.errors.append(
                 f"Altération du hash à seq={seq} (event_id={row[3]}): "
-                f"recalculé {calculated_hash} != stocké {stored_hash}"
+                f"recalculé {calculated_hash[:12]} != stocké {stored_hash[:12]}"
             )
 
         expected_prev = stored_hash

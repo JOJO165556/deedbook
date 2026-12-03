@@ -1,11 +1,14 @@
 # deedbook
 
-Moteur d'audit PostgreSQL à détection d'altération : toute modification ou suppression d'un événement devient détectable. Il enregistre qui a fait quoi, relie l'action applicative à l'opération en base et signale les écritures directes. Il n'empêche pas une falsification par quelqu'un qui contrôle à la fois le serveur du moteur et ses clés : il la rend détectable.
+**English** · [Français](README.fr.md)
+
+Tamper-evident audit logging engine for **PostgreSQL**: any modification or deletion of an audit event becomes detectable. It records who did what, correlates application actions with database operations, and flags direct SQL writes. It does not prevent tampering by an attacker who controls both the engine server and its signing keys: it makes it detectable.
 
 > [!WARNING]
-> Expérimental, non audité. Ne l'utilise pas comme seule preuve en justice.
+> Experimental, unaudited. Do not rely on it as sole legal evidence.
 
 [![CI](https://github.com/JOJO165556/deedbook/actions/workflows/ci.yml/badge.svg)](https://github.com/JOJO165556/deedbook/actions/workflows/ci.yml)
+[![PyPI](https://img.shields.io/pypi/v/deedbook-sdk?logo=pypi&logoColor=white)](https://pypi.org/project/deedbook-sdk/)
 [![Docker](https://img.shields.io/badge/docker-ghcr.io-blue?logo=docker&logoColor=white)](https://github.com/JOJO165556/deedbook/pkgs/container/deedbook)
 [![Python](https://img.shields.io/badge/python-3.13-3776AB?logo=python&logoColor=white)](https://www.python.org/)
 [![PostgreSQL](https://img.shields.io/badge/postgresql-16-336791?logo=postgresql&logoColor=white)](https://www.postgresql.org/)
@@ -13,156 +16,161 @@ Moteur d'audit PostgreSQL à détection d'altération : toute modification ou su
 [![Security Policy](https://img.shields.io/badge/security-policy-green.svg)](SECURITY.md)
 [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](LICENSE)
 
----
-
-## Fonctionnalités clés
-
-* **Chaînage cryptographique continu** : chaque événement référence le hash du précédent via une séquence strictement ordonnée en base (condensats SHA-256 continus, détection immédiate de rupture ou d'insertion).
-* **Accusés et points de contrôle signés** : chaque lot d'ingestion génère un accusé de réception signé et chaque session d'archivage produit un point de contrôle scellé par signature asymétrique Ed25519.
-* **Résilience applicative** : le SDK client (`deedbook-sdk`) isole l'application émettrice via une file mémoire bornée et un travailleur asynchrone non-bloquant en arrière-plan ; aucune indisponibilité du collecteur ne bloque l'application hôte.
-* **Rôles PostgreSQL à moindres privilèges** :
-  * `deedbook_ingest` : insertion exclusive (`INSERT`), consultation et mutation formellement interdites.
-  * `deedbook_read` : consultation exclusive (`SELECT`).
-  * Triggers d'immuabilité bloquant tout `UPDATE`, `DELETE` ou `TRUNCATE` pour les rôles applicatifs.
-* **Masquage des données personnelles** : hachage HMAC avec clé secrète (non réversible, mais comparable pour les recherches d'audit), masquage partiel ou suppression des champs sensibles selon la politique définie (respect des principes de minimisation et de protection de la vie privée, notamment loi togolaise).
-* **Rapprochement pgAudit (ATK-05)** : corrélation périodique entre les écritures directes enregistrées par pgAudit et les événements reçus pour détecter les mutations clandestines en base de données.
-* **Purge et archivage scellé** : la commande administrative d'archivage extrait et signe les événements expirés. La suppression en base (`deedbook purge`) est interdite aux rôles applicatifs et requiert l'inscription préalable d'un point de contrôle signé dans le registre `archive_checkpoints` sous un rôle d'administration dédié.
-* **Ancrage externe** : publication régulière des condensats de chaîne vers une destination externe hors du contrôle de l'opérateur local (RFC 3161 / HTTP tiers). Un ancrage interne sous le même périmètre de contrôle ne protège d'aucune falsification conjointe.
+![deedbook demo: event recording, SQL tampering and detection via deedbook verify](docs/assets/demo.gif)
 
 ---
 
-## Outils et technologies
+## Key Features
 
-| Composant | Technologie | Rôle |
+* **Continuous cryptographic chaining**: each event references the hash of the previous one through a strictly ordered database sequence (continuous SHA-256 digests, immediate detection of breaks, edits, or insertions).
+* **Signed batch receipts and checkpoints**: each ingestion batch produces a signed receipt and each archive run produces a checkpoint sealed with an Ed25519 asymmetric signature.
+* **Host application resilience**: the Python SDK (`deedbook-sdk`) isolates the caller via a bounded in-memory queue and a non-blocking background worker; collector outages never crash or stall the host application.
+* **Least-privilege PostgreSQL roles**:
+  * `deedbook_ingest`: `INSERT` only; reading and mutating are strictly denied.
+  * `deedbook_read`: `SELECT` only.
+  * Immutability triggers blocking `UPDATE`, `DELETE`, and `TRUNCATE` for application roles.
+* **Personal data masking**: secret-keyed HMAC hashing (irreversible, yet comparable for audit queries), partial masking, or field removal according to configured policies (aligned with data minimization and privacy principles, including Togolese data protection law).
+* **pgAudit reconciliation (ATK-05)**: periodic correlation between direct database writes logged by pgAudit and ingested events to surface unattributed SQL mutations.
+* **Sealed archiving and controlled purge**: the administrative archive command exports and signs expired events. Database deletion (`deedbook purge`) is forbidden to application roles and requires a prior signed checkpoint recorded in `archive_checkpoints` under a dedicated administrative role.
+* **External anchoring**: periodic publication of chain digests to an external destination outside the local operator's control (RFC 3161 / third-party HTTP). Anchoring under the same control plane provides no protection against joint compromise.
+
+---
+
+## Tech Stack
+
+| Component | Technology | Role |
 |---|---|---|
-| **Langage** | Python 3.13 | Serveur d'ingestion, CLI d'administration et SDK client |
-| **API Web** | FastAPI, Starlette, Uvicorn | Interface d'ingestion HTTP asynchrone et validation Pydantic |
-| **Base de données** | PostgreSQL 16 + pgAudit | Stockage relationnel, contraintes strictes et audit système bas niveau |
-| **Pilote BDD** | Psycopg 3 (binaire C) | Connecteur natif avec support JSONB et requêtes composées |
-| **Cryptographie** | Cryptography (PyCA) | Signatures Ed25519, condensats SHA-256 et HMAC-SHA256 |
-| **Packaging** | Docker, uv, hatchling | Multi-stage build, conteneurs multi-architectures (`amd64`/`arm64`) |
-| **CI / CD** | GitHub Actions, GHCR | Audit CVE hebdomadaire, scan Gitleaks, build et release automatisée |
+| **Language** | Python 3.13 | Ingestion server, admin CLI, and client SDK |
+| **Web API** | FastAPI, Starlette, Uvicorn | Async HTTP ingestion API and Pydantic validation |
+| **Database** | PostgreSQL 16 + pgAudit | Relational storage, strict constraints, and low-level SQL auditing |
+| **DB Driver** | Psycopg 3 (C binary) | Native driver with JSONB and composed query support |
+| **Cryptography** | Cryptography (PyCA) | Ed25519 signatures, SHA-256 digests, and HMAC-SHA256 |
+| **Packaging** | Docker, uv, hatchling | Multi-stage builds, multi-arch images (`amd64`/`arm64`) |
+| **CI / CD** | GitHub Actions, GHCR | Weekly CVE audit, Gitleaks scan, automated builds and releases |
 
 ---
 
-## Démarrage rapide
+## Quick Start
 
-### Option A : Déploiement en production (Docker)
+### Option A: Production Deployment (Docker)
 
 ```bash
-# 1. Cloner le dépôt et entrer dans le dossier
+# 1. Clone the repository and enter the directory
 git clone https://github.com/JOJO165556/deedbook.git
 cd deedbook
 
-# 2. Configurer les variables d'environnement
+# 2. Configure environment variables
 cp .env.example .env
-# Renseigner DEEDBOOK_SIGNING_KEY et DEEDBOOK_HMAC_KEY (base64 de 32 octets)
+# Set DEEDBOOK_SIGNING_KEY and DEEDBOOK_HMAC_KEY (32-byte base64 keys)
 
-# 3. Initialiser la base de données et les rôles
+# 3. Initialize the database and PostgreSQL roles
 docker compose -f deploy/docker-compose.prod.yml run --rm api deedbook init
 
-# 4. Démarrer la stack de production (image épinglée 1.1.0)
+# 4. Start the production stack (pinned 1.1.0 image)
 docker compose -f deploy/docker-compose.prod.yml up -d
 ```
 
-### Option B : Développement local (avec uv)
+### Option B: Local Development (with uv)
 
 ```bash
-# 1. Cloner et installer les dépendances
+# 1. Clone and install dependencies
 git clone https://github.com/JOJO165556/deedbook.git
 cd deedbook/server
 uv sync
 
-# 2. Initialiser la base et vérifier l'environnement
+# 2. Initialize the database and run diagnostics
 uv run deedbook init
 uv run deedbook doctor
 
-# 3. Enregistrer un projet et démarrer l'API
-uv run deedbook project add mon-application
+# 3. Register a project and start the API
+uv run deedbook project add my-app
 uv run deedbook serve --port 8000
 ```
 
 ---
 
-## Intégration dans vos applications (SDK)
+## Application Integration (SDK)
 
-Le paquet `deedbook-sdk` est disponible sur PyPI (ou directement depuis le dépôt git) :
+`deedbook-sdk` is available on PyPI (or directly from the git repository):
 
 ```bash
-# Installation depuis PyPI
+# Install from PyPI
 pip install deedbook-sdk
 
-# Ou installation directe depuis GitHub
+# Or install directly from GitHub
 # pip install "deedbook-sdk @ git+https://github.com/JOJO165556/deedbook.git#subdirectory=sdk-python"
 ```
 
-Utilise `AuditClient` pour les applications synchrones (WSGI / scripts) et `AsyncAuditClient` pour les applications asynchrones (FastAPI / ASGI).
+Use `AuditClient` for synchronous applications (WSGI / scripts) and `AsyncAuditClient` for asynchronous applications (FastAPI / ASGI).
 
-### Intégration automatique par middleware (FastAPI)
+### Automatic ASGI Middleware (FastAPI)
 
 ```python
+import os
 from fastapi import FastAPI
 from deedbook_sdk import AuditClient, DeedbookASGIMiddleware
 
 audit_client = AuditClient(
     engine_url="http://localhost:8000",
-    api_token="dbk_votre_jeton_ici",
-    app_name="mon-application",
+    api_token=os.environ["DEEDBOOK_TOKEN"],
+    app_name="my-app",
 )
 
 app = FastAPI()
 app.add_middleware(DeedbookASGIMiddleware, client=audit_client)
 ```
 
-### Émission manuelle d'événements métiers
+### Manual Business Event Emission
 
 ```python
-audit_client.emit(
-    action="user.role_change",
-    actor={"type": "human", "end_user": "admin@domaine.com", "role": "security"},
-    resource={"type": "account", "id": "acc_102", "name": "finance"},
-    result={"status": "success"},
-    change={"before": {"role": "editor"}, "after": {"role": "admin"}},
-)
+audit_client.emit({
+    "action": "authz_change",
+    "actor": {"type": "human", "end_user": "admin@domain.com", "role": "security"},
+    "resource": {"type": "record", "id": "acc_102", "name": "accounts"},
+    "result": {"status": "success"},
+    "change": {"before": {"role": "editor"}, "after": {"role": "admin"}},
+})
 ```
 
 ---
 
-## Commandes d'administration (CLI)
+## Admin CLI Commands
 
 ```bash
-# Gestion des projets et jetons
-deedbook project add <nom>           # Enregistre un projet et génère son jeton d'ingestion
+# Project and token management
+deedbook project add <name>          # Register a project and generate its ingestion token
 
-# Vérification et cryptographie
-deedbook verify                     # Valide la continuité SHA-256 et les signatures Ed25519
-deedbook anchor                     # Publie l'empreinte de chaîne vers le tiers d'ancrage externe
+# Verification and cryptography
+deedbook verify                      # Validate SHA-256 chain continuity and Ed25519 signatures
+deedbook anchor                      # Publish current chain digest to external anchor endpoint
 
-# Rétention et archivage
-deedbook archive --before 2026-01-01 # Extrait et signe les événements expirés
-deedbook purge --before 2026-01-01   # Purge en base sous contrôle d'un point de contrôle signé
+# Retention and archiving
+deedbook archive --before 2026-01-01 # Export and sign expired events
+deedbook purge --before 2026-01-01   # Purge archived rows after signed checkpoint validation
 
-# Rapprochement de sécurité
-deedbook reconcile --log pgaudit.log # Détecte les écritures orphelines directes en base
+# Security reconciliation
+deedbook reconcile --log pgaudit.log # Detect unattributed direct database writes
 
-# Diagnostic système
-deedbook doctor                     # Audit de l'horloge, des permissions réelles et de la config
+# System diagnostics
+deedbook doctor                      # Check clock sync, effective DB permissions, and config
 ```
 
 ---
 
 ## Documentation
 
-* [Guide d'architecture technique](docs/architecture.md) : topologie cryptographique, cycle transactionnel et frontières de confiance.
-* [Spécification de l'événement v1.0](docs/specification-evenement-audit.md) : format JSON canonique, typage et politiques de masquage.
-* [Modèle de menace](docs/modele-de-menace.md) : analyse STRIDE et banc de tests d'attaque ATK-01 à ATK-10.
-* [Rapport de fiabilité](docs/reliability.md) : banc d'essai sur Pagila et [Conduit (RealWorld)](https://github.com/JOJO165556/fastapi-realworld-example/tree/deedbook-integration), mesures et limites connues.
-* [Politique de sécurité](SECURITY.md) : procédure de signalement responsable de vulnérabilité.
-* [Décisions d'architecture (ADR)](docs/adr/) : journal des décisions structurantes D001 à D010.
-* [Runbook d'exploitation](docs/runbook-exploitation.md) : procédures d'urgence, rotation des clés et reprise après incident.
+Note: technical documentation in `docs/` is currently written in French.
+
+* [Technical Architecture Guide](docs/architecture.md): cryptographic topology, transaction lifecycle, and trust boundaries.
+* [Event Specification v1.0](docs/specification-evenement-audit.md): canonical JSON schema, typing, and masking policies.
+* [Threat Model](docs/modele-de-menace.md): STRIDE analysis and attack test suite ATK-01 through ATK-10.
+* [Reliability Report](docs/reliability.md): benchmark on Pagila and [Conduit (RealWorld)](https://github.com/JOJO165556/fastapi-realworld-example/tree/deedbook-integration), measurements, and known limits.
+* [Security Policy](SECURITY.md): responsible vulnerability disclosure process.
+* [Architecture Decision Records (ADR)](docs/adr/): decision log D001 through D010.
+* [Operations Runbook](docs/runbook-exploitation.md): emergency procedures, key rotation, and incident recovery.
 
 ---
 
-## Licence
+## License
 
-Distribué sous [licence MIT](LICENSE). Copyright (c) 2026 JOJO165556.
+Distributed under the [MIT License](LICENSE). Copyright (c) 2026 JOJO165556.

@@ -219,6 +219,10 @@ def test_purge_archived_avec_checkpoint_supprime_evenements():
     count = purge_archived(conn, before=date(2025, 1, 1))
     assert count == 5
 
+    sql_calls = [call.args[0] for call in conn.execute.call_args_list]
+    assert any("DISABLE TRIGGER audit_events_immutable" in s for s in sql_calls)
+    assert any("ENABLE TRIGGER audit_events_immutable" in s for s in sql_calls)
+
 
 def test_cmd_purge_subcommand_existe():
     """La commande 'deedbook purge' est enregistrée dans le CLI."""
