@@ -1,5 +1,16 @@
 # Changelog
 
+## server/v1.1.1
+
+- **Archivage & purge** : sérialisation des colonnes `UUID` dans `deedbook archive`, gestion transactionnelle du trigger `audit_events_immutable` dans `deedbook purge`, enregistrement du vrai curseur `(last_seq, last_hash)` dans `archive_checkpoints`, et reprise de `deedbook verify` après purge.
+- **Intégrité & schéma SQL** : ajout de la contrainte `audit_events_chain_not_null` (`0005_chain_not_null.sql`), protection contre les hashs `NULL` et abréviation des hashs à 12 caractères dans `verify_chain`.
+- **Performance API** : déport de l'ingestion DB synchrone et de l'envoi des webhooks critiques dans `run_in_threadpool`, sans double lecture de `deedbook.toml`.
+- **Sécurité Docker & dépendances** : mise à jour de `filelock` (`4.3.3`), scan Trivy en CI et suppression de `pip`/`ensurepip` en runtime dans l'image Docker.
+
+## sdk/v1.1.1
+
+- **Middlewares ASGI & WSGI** : alignement complet des événements émis sur le schéma serveur v1.0 (`action` mappée depuis la méthode HTTP, `actor` système avec `service_account`, `resource.type = "other"`, `result.status` dans `success`/`denied`/`error`, défaut `500` sur exception non gérée, et borne `app_name` à 64 caractères).
+
 ## server/v1.1.0
 
 - **Rotation de clé de signature (`key_id`)** : ajout de la colonne `key_id` sur `deedbook.audit_batches` (`0004_batch_key_id.sql`) et prise en charge de `DEEDBOOK_PREVIOUS_SIGNING_KEYS` (graines ou clés publiques `pub:<base64>`) dans `deedbook verify`, avec compatibilité arrière pour les lots `1.0.x` sans `key_id`.
