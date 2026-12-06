@@ -23,7 +23,7 @@ def cmd_archive(args: argparse.Namespace) -> int:
     from pathlib import Path
 
     from deedbook.admin import connect, database_url
-    from deedbook.archive import archive_before, save_checkpoint
+    from deedbook.archive import archive_before, latest_checkpoint_cursor, save_checkpoint
     from deedbook.config import get_settings
 
     try:
@@ -41,12 +41,13 @@ def cmd_archive(args: argparse.Namespace) -> int:
         if count == 0:
             print(f"archive : aucun événement antérieur à {before}")
             return 0
+        last_seq, last_hash = latest_checkpoint_cursor(conn, before=before)
         save_checkpoint(
             conn,
             archived_before=before,
             event_count=count,
-            last_seq=0,
-            last_hash="",
+            last_seq=last_seq,
+            last_hash=last_hash,
             archive_path=str(output.resolve()),
         )
 
@@ -130,6 +131,7 @@ def cmd_anchor(_args: argparse.Namespace) -> int:
 
 def cmd_verify(_args: argparse.Namespace) -> int:
     from deedbook.admin import connect, database_url
+    from deedbook.archive import get_latest_checkpoint
     from deedbook.chain import verify_chain
     from deedbook.config import get_settings
 
@@ -141,9 +143,20 @@ def cmd_verify(_args: argparse.Namespace) -> int:
     previous_keys = [k.strip() for k in prev_raw.split(",") if k.strip()]
 
     with connect(database_url()) as conn:
+        checkpoint = get_latest_checkpoint(conn)
+        min_row = conn.execute(
+            "SELECT MIN(integrity_seq) FROM deedbook.audit_events WHERE integrity_seq IS NOT NULL"
+        ).fetchone()
+        min_seq = min_row[0] if min_row else None
+        if checkpoint and min_seq is not None and min_seq > checkpoint[0]:
+            from_seq, from_hash = checkpoint
+        else:
+            from_seq, from_hash = None, None
         report = verify_chain(
             conn,
             signing_key_b64=signing_key,
+            from_seq=from_seq,
+            from_hash=from_hash,
             previous_keys_b64=previous_keys,
         )
 

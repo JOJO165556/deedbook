@@ -146,6 +146,16 @@ jobs:
           load: true
           tags: deedbook:smoke
 
+      - name: Scan de vulnérabilités Docker (Trivy)
+        uses: aquasecurity/trivy-action@0.35.0
+        with:
+          image-ref: deedbook:smoke
+          format: table
+          exit-code: "1"
+          ignore-unfixed: true
+          vuln-type: os,library
+          severity: CRITICAL,HIGH
+
       - name: Installer uv
         uses: astral-sh/setup-uv@v7
         with:

@@ -59,8 +59,10 @@ def test_asgi_middleware_traite_requete_et_emet_evenement(mock_client: MagicMock
         mock_client.emit.assert_called_once()
         event = mock_client.emit.call_args[0][0]
         assert event["correlation_id"] == corr_id
-        assert event["action"] == "http_post"
-        assert event["resource"]["name"] == "/api/users"
+        assert event["action"] == "create"
+        assert event["actor"] == {"type": "system"}
+        assert event["service_account"] == "testapp"
+        assert event["resource"] == {"type": "other", "name": "/api/users"}
         assert event["result"]["status"] == "success"
         assert event["origin"]["ip"] == "192.168.1.10"
 
@@ -122,8 +124,10 @@ def test_wsgi_middleware_traite_requete_et_emet_evenement(mock_client: MagicMock
     mock_client.emit.assert_called_once()
     event = mock_client.emit.call_args[0][0]
     assert event["correlation_id"] == "corr-wsgi-999"
-    assert event["action"] == "http_put"
-    assert event["resource"]["name"] == "/items/42"
+    assert event["action"] == "update"
+    assert event["actor"] == {"type": "system"}
+    assert event["service_account"] == "testapp"
+    assert event["resource"] == {"type": "other", "name": "/items/42"}
     assert event["result"]["status"] == "success"
     assert event["origin"]["ip"] == "10.0.0.5"
 
@@ -148,3 +152,62 @@ def test_wsgi_middleware_garantie_zero_plantage_si_audit_echoue(mock_client: Mag
     result = middleware(environ, start_response_mock)
     assert result == []
     start_response_mock.assert_called_once()
+
+
+@pytest.mark.parametrize(
+    ("method", "status_code", "expected_action", "expected_result"),
+    [
+        ("GET", 200, "read", "success"),
+        ("POST", 201, "create", "success"),
+        ("PUT", 403, "update", "denied"),
+        ("DELETE", 401, "delete", "denied"),
+        ("PATCH", 500, "update", "error"),
+    ],
+)
+def test_build_http_event_mapping(
+    method: str,
+    status_code: int,
+    expected_action: str,
+    expected_result: str,
+):
+    """Vérifie le mapping méthode/statut et la borne à 64 caractères sur app_name"""
+    from deedbook_sdk.middleware import _build_http_event
+
+    ev = _build_http_event(
+        method=method,
+        path="/records",
+        status_code=status_code,
+        corr_id="corr-1",
+        client_ip="127.0.0.1",
+        app_name="a" * 80,
+    )
+    assert ev["action"] == expected_action
+    assert ev["result"] == {"status": expected_result, "code": str(status_code)}
+    assert len(ev["origin"]["app"]) == 64
+    assert len(ev["service_account"]) == 64
+
+
+def test_asgi_middleware_exception_non_geree_auditee_en_500(mock_client: MagicMock):
+    """Une exception avant envoi d'en-têtes HTTP est auditée en 500 error"""
+
+    async def _run():
+        async def failing_app(scope, receive, send):
+            raise ValueError("crash applicatif")
+
+        middleware = DeedbookASGIMiddleware(failing_app, client=mock_client)
+        scope = {
+            "type": "http",
+            "method": "DELETE",
+            "path": "/records/99",
+            "client": ("127.0.0.1", 5000),
+            "headers": [],
+        }
+
+        with pytest.raises(ValueError, match="crash applicatif"):
+            await middleware(scope, lambda: None, lambda _m: None)
+
+        event = mock_client.emit.call_args[0][0]
+        assert event["action"] == "delete"
+        assert event["result"] == {"status": "error", "code": "500"}
+
+    asyncio.run(_run())

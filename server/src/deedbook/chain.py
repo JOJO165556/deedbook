@@ -207,17 +207,20 @@ def verify_chain(
 
         if stored_prev != expected_prev:
             report.is_valid = False
+            exp_short = (expected_prev or "<null>")[:12]
+            got_short = (stored_prev or "<null>")[:12]
             report.errors.append(
-                f"Rupture de prev_hash à seq={seq}: "
-                f"attendu {expected_prev[:12]}, trouvé {stored_prev[:12]}"
+                f"Rupture de prev_hash à seq={seq}: attendu {exp_short}, trouvé {got_short}"
             )
 
         calculated_hash = compute_event_hash(ev_dict, stored_prev, seq)
         if calculated_hash != stored_hash:
             report.is_valid = False
+            calc_short = (calculated_hash or "<null>")[:12]
+            stor_short = (stored_hash or "<null>")[:12]
             report.errors.append(
                 f"Altération du hash à seq={seq} (event_id={row[3]}): "
-                f"recalculé {calculated_hash[:12]} != stocké {stored_hash[:12]}"
+                f"recalculé {calc_short} != stocké {stor_short}"
             )
 
         expected_prev = stored_hash
@@ -232,8 +235,7 @@ def verify_chain(
             ordered_keys.append(k)
             keyring[compute_key_id(k)] = k
 
-    batches_cursor = conn.execute(
-        """
+    batches_query = """
         SELECT b.batch_id, b.app, b.schema_version, b.event_count, b.signature, b.key_id,
                min(e.integrity_seq), max(e.integrity_seq),
                (SELECT event_hash FROM deedbook.audit_events
@@ -244,9 +246,16 @@ def verify_chain(
         FROM deedbook.audit_batches b
         LEFT JOIN deedbook.audit_events e ON b.batch_id = e.batch_id
         GROUP BY b.batch_id, b.app, b.schema_version, b.event_count, b.signature, b.key_id
+    """
+    if from_seq is not None:
+        batches_query += """
+        HAVING min(e.integrity_seq) > %s
         ORDER BY min(e.integrity_seq) ASC NULLS LAST
         """
-    )
+        batches_cursor = conn.execute(batches_query, (from_seq,))
+    else:
+        batches_query += " ORDER BY min(e.integrity_seq) ASC NULLS LAST"
+        batches_cursor = conn.execute(batches_query)
     for b_row in batches_cursor.fetchall():
         (
             b_id,
