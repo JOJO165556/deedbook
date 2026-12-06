@@ -20,8 +20,12 @@ WORKDIR /app
 ENV PATH="/app/.venv/bin:$PATH" \
     PYTHONUNBUFFERED=1
 
-# Exécution sous utilisateur non-privilégié
-RUN useradd -u 1000 -U -M deedbook \
+# Mise à jour de sécurité des paquets système et exécution sous utilisateur non-privilégié
+RUN apt-get update \
+    && apt-get upgrade -y --no-install-recommends \
+    && rm -rf /var/lib/apt/lists/* \
+    && pip install --no-cache-dir --upgrade pip setuptools urllib3 \
+    && useradd -u 1000 -U -M deedbook \
     && mkdir -p /var/lib/deedbook \
     && chown -R deedbook:deedbook /var/lib/deedbook
 
