@@ -13,6 +13,52 @@ if TYPE_CHECKING:
 
 logger = logging.getLogger("deedbook_sdk.middleware")
 
+_METHOD_TO_ACTION = {
+    "GET": "read",
+    "HEAD": "read",
+    "OPTIONS": "read",
+    "POST": "create",
+    "PUT": "update",
+    "PATCH": "update",
+    "DELETE": "delete",
+}
+
+
+def _build_http_event(
+    *,
+    method: str,
+    path: str,
+    status_code: int,
+    corr_id: str,
+    client_ip: str,
+    app_name: str,
+) -> dict[str, Any]:
+    """Construit un événement HTTP conforme au schéma d'ingestion serveur v1.0"""
+    if status_code < 400:
+        result_status = "success"
+    elif status_code in (401, 403):
+        result_status = "denied"
+    else:
+        result_status = "error"
+
+    safe_app = (app_name or "app")[:64]
+
+    return {
+        "action": _METHOD_TO_ACTION.get(method.upper(), "read"),
+        "actor": {"type": "system"},
+        "service_account": safe_app,
+        "correlation_id": corr_id,
+        "resource": {"type": "other", "name": path or "/"},
+        "result": {
+            "status": result_status,
+            "code": str(status_code),
+        },
+        "origin": {
+            "ip": client_ip,
+            "app": safe_app,
+        },
+    }
+
 
 class DeedbookASGIMiddleware:
     """Middleware ASGI (FastAPI, Starlette) pour la capture automatique d'audit.
@@ -50,7 +96,6 @@ class DeedbookASGIMiddleware:
         method = scope.get("method", "GET").upper()
         headers = dict(scope.get("headers", []))
 
-        # Extraction ou génération transparente du correlation_id
         corr_id: str | None = None
         for key in (b"x-correlation-id", b"x-request-id"):
             if key in headers:
@@ -65,7 +110,7 @@ class DeedbookASGIMiddleware:
         if client_info and isinstance(client_info, tuple) and len(client_info) > 0:
             client_host = str(client_info[0])
 
-        status_code = 200
+        status_code = 500
 
         async def send_wrapper(message: dict[str, Any]) -> None:
             nonlocal status_code
@@ -77,19 +122,14 @@ class DeedbookASGIMiddleware:
             await self.app(scope, receive, send_wrapper)
         finally:
             try:
-                event = {
-                    "action": f"http_{method.lower()}",
-                    "correlation_id": corr_id,
-                    "resource": {"type": "route", "name": path},
-                    "result": {
-                        "status": "success" if status_code < 400 else "failure",
-                        "code": str(status_code),
-                    },
-                    "origin": {
-                        "ip": client_host or "unknown",
-                        "app": self.client.app_name,
-                    },
-                }
+                event = _build_http_event(
+                    method=method,
+                    path=path,
+                    status_code=status_code,
+                    corr_id=corr_id,
+                    client_ip=client_host or "unknown",
+                    app_name=self.client.app_name,
+                )
                 maybe_coro = self.client.emit(event)
                 if inspect.isawaitable(maybe_coro):
                     await maybe_coro
@@ -129,7 +169,7 @@ class DeedbookWSGIMiddleware:
             corr_id = f"corr-{uuid.uuid4().hex[:12]}"
 
         client_ip = environ.get("REMOTE_ADDR") or "unknown"
-        status_code = 200
+        status_code = 500
 
         def start_response_wrapper(
             status_line: str,
@@ -148,19 +188,14 @@ class DeedbookWSGIMiddleware:
             return self.app(environ, start_response_wrapper)
         finally:
             try:
-                event = {
-                    "action": f"http_{method.lower()}",
-                    "correlation_id": corr_id,
-                    "resource": {"type": "route", "name": path},
-                    "result": {
-                        "status": "success" if status_code < 400 else "failure",
-                        "code": str(status_code),
-                    },
-                    "origin": {
-                        "ip": client_ip,
-                        "app": self.client.app_name,
-                    },
-                }
+                event = _build_http_event(
+                    method=method,
+                    path=path,
+                    status_code=status_code,
+                    corr_id=corr_id,
+                    client_ip=client_ip,
+                    app_name=self.client.app_name,
+                )
                 self.client.emit(event)
             except Exception as exc:
                 logger.error("DeedbookWSGIMiddleware: exception interceptée : %s", exc)

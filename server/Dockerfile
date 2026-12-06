@@ -20,8 +20,14 @@ WORKDIR /app
 ENV PATH="/app/.venv/bin:$PATH" \
     PYTHONUNBUFFERED=1
 
-# Exécution sous utilisateur non-privilégié
-RUN useradd -u 1000 -U -M deedbook \
+# Mise à jour de sécurité des paquets système et suppression de pip/ensurepip en runtime
+RUN apt-get update \
+    && apt-get upgrade -y --no-install-recommends \
+    && rm -rf /var/lib/apt/lists/* \
+    && rm -rf /usr/local/lib/python3.13/site-packages/pip* \
+              /usr/local/lib/python3.13/ensurepip \
+              /usr/local/bin/pip* \
+    && useradd -u 1000 -U -M deedbook \
     && mkdir -p /var/lib/deedbook \
     && chown -R deedbook:deedbook /var/lib/deedbook
 

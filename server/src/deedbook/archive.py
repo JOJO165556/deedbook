@@ -45,6 +45,22 @@ _SELECT_CHECKPOINT = """
     LIMIT 1
 """
 
+_SELECT_ARCHIVE_CURSOR = """
+    SELECT integrity_seq, event_hash
+    FROM deedbook.audit_events
+    WHERE occurred_at < %s AND integrity_seq IS NOT NULL
+    ORDER BY integrity_seq DESC
+    LIMIT 1
+"""
+
+_SELECT_LATEST_CHECKPOINT = """
+    SELECT last_seq, last_hash
+    FROM deedbook.archive_checkpoints
+    WHERE last_seq > 0
+    ORDER BY last_seq DESC
+    LIMIT 1
+"""
+
 _DISABLE_IMMUTABLE_TRIGGER = (
     "ALTER TABLE deedbook.audit_events DISABLE TRIGGER audit_events_immutable"
 )
@@ -106,6 +122,23 @@ def archive_before(
 
     logger.info("archivage : %d événements -> %s", len(events), output_path)
     return len(events)
+
+
+def latest_checkpoint_cursor(conn: psycopg.Connection, before: date) -> tuple[int, str]:
+    """Retourne (last_seq, last_hash) du dernier événement antérieur à `before`"""
+    cutoff = datetime(before.year, before.month, before.day, tzinfo=UTC)
+    row = conn.execute(_SELECT_ARCHIVE_CURSOR, (cutoff,)).fetchone()
+    if row is None or row[0] is None or row[1] is None:
+        return 0, ""
+    return int(row[0]), str(row[1])
+
+
+def get_latest_checkpoint(conn: psycopg.Connection) -> tuple[int, str] | None:
+    """Retourne le dernier point de contrôle d'archivage (last_seq, last_hash) s'il existe"""
+    row = conn.execute(_SELECT_LATEST_CHECKPOINT).fetchone()
+    if row is None or row[0] is None or row[1] is None:
+        return None
+    return int(row[0]), str(row[1])
 
 
 def save_checkpoint(

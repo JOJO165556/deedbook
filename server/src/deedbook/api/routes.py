@@ -12,6 +12,7 @@ from typing import Any
 
 from fastapi import APIRouter, Depends, Header, HTTPException, Request, status
 from pydantic import ValidationError
+from starlette.concurrency import run_in_threadpool
 
 from deedbook.api.db import (
     AppMismatchError,
@@ -219,6 +220,78 @@ def _sanitize_log_value(value: str, max_len: int = 64) -> str:
     return re.sub(r"[\r\n\x00-\x1f\x7f\x85\u2028\u2029]", "_", value)[:max_len]
 
 
+def _persist_batch_sync(
+    batch: AuditBatch,
+    token: str,
+    client_ip: str,
+    safe_app: str,
+    settings: Any,
+) -> tuple[list[dict[str, Any]], dict[str, Any], str | None]:
+    """Authentifie le jeton, masque et insère le lot de façon synchrone (threadpool)"""
+    policy_data = load_policy()
+    masking_rules = policy_data.get("masking", {}).get("fields", [])
+    hmac_key_bytes = (
+        base64.b64decode(settings.hmac_key.get_secret_value()) if settings.hmac_key else None
+    )
+    signing_key_b64 = settings.signing_key.get_secret_value() if settings.signing_key else None
+
+    with connect_ingest() as conn:
+        try:
+            untrusted = authenticate_app_token(conn, token, batch.app)
+        except (UnknownTokenError, DisabledAppError) as exc:
+            logger.warning(
+                "Échec auth ingestion (%s) ip=%s app=%s",
+                type(exc).__name__,
+                client_ip,
+                safe_app,
+            )
+            raise HTTPException(
+                status_code=status.HTTP_401_UNAUTHORIZED,
+                detail={"error": "unauthorized", "detail": str(exc)},
+            ) from exc
+        except AppMismatchError as exc:
+            logger.warning(
+                "Échec auth ingestion (AppMismatchError) ip=%s app=%s",
+                client_ip,
+                safe_app,
+            )
+            raise HTTPException(
+                status_code=status.HTTP_403_FORBIDDEN,
+                detail={"error": "forbidden", "detail": str(exc)},
+            ) from exc
+
+        events_data = _prepare_events_data(batch.events, masking_rules, hmac_key_bytes)
+        batch_data = {
+            "batch_id": str(batch.batch_id),
+            "app": batch.app,
+            "schema_version": batch.schema_version,
+            "sent_at": batch.sent_at,
+            "signature": None,
+        }
+
+        insert_batch(
+            conn,
+            batch_data,
+            events_data,
+            untrusted_app=untrusted,
+            signing_key_b64=signing_key_b64,
+        )
+        return events_data, policy_data, signing_key_b64
+
+
+def _dispatch_webhooks_sync(
+    webhook_url: str,
+    events_data: list[dict[str, Any]],
+    signing_key_b64: str | None,
+) -> None:
+    """Envoie les webhooks critiques de façon synchrone (threadpool)"""
+    from deedbook.modules.webhooks.notifier import dispatch_webhook, is_critical_event
+
+    for ev in events_data:
+        if is_critical_event(ev):
+            dispatch_webhook(webhook_url, ev, signing_key_b64)
+
+
 @router.post(
     "/events",
     response_model=BatchResponse,
@@ -241,60 +314,14 @@ async def ingest_events(
     safe_app = _sanitize_log_value(batch.app)
 
     try:
-        with connect_ingest() as conn:
-            try:
-                untrusted = authenticate_app_token(conn, token, batch.app)
-            except (UnknownTokenError, DisabledAppError) as exc:
-                logger.warning(
-                    "Échec auth ingestion (%s) ip=%s app=%s",
-                    type(exc).__name__,
-                    client_ip,
-                    safe_app,
-                )
-                raise HTTPException(
-                    status_code=status.HTTP_401_UNAUTHORIZED,
-                    detail={"error": "unauthorized", "detail": str(exc)},
-                ) from exc
-            except AppMismatchError as exc:
-                logger.warning(
-                    "Échec auth ingestion (AppMismatchError) ip=%s app=%s",
-                    client_ip,
-                    safe_app,
-                )
-                raise HTTPException(
-                    status_code=status.HTTP_403_FORBIDDEN,
-                    detail={"error": "forbidden", "detail": str(exc)},
-                ) from exc
-
-            policy = load_policy()
-            masking_rules = policy.get("masking", {}).get("fields", [])
-            hmac_key_bytes = (
-                base64.b64decode(settings.hmac_key.get_secret_value())
-                if settings.hmac_key
-                else None
-            )
-
-            events_data = _prepare_events_data(batch.events, masking_rules, hmac_key_bytes)
-            batch_data = {
-                "batch_id": str(batch.batch_id),
-                "app": batch.app,
-                "schema_version": batch.schema_version,
-                "sent_at": batch.sent_at,
-                "signature": None,
-            }
-
-            signing_key_b64 = (
-                settings.signing_key.get_secret_value() if settings.signing_key else None
-            )
-
-            insert_batch(
-                conn,
-                batch_data,
-                events_data,
-                untrusted_app=untrusted,
-                signing_key_b64=signing_key_b64,
-            )
-
+        events_data, policy_data, signing_key_b64 = await run_in_threadpool(
+            _persist_batch_sync,
+            batch,
+            token,
+            client_ip,
+            safe_app,
+            settings,
+        )
     except HTTPException:
         raise
     except Exception as exc:
@@ -310,15 +337,10 @@ async def ingest_events(
         ) from exc
 
     # Notification des modules activés (ex. webhooks sur événements critiques)
-    policy_data = load_policy()
     modules_cfg = policy_data.get("modules", {})
     webhook_url = settings.webhook_url or modules_cfg.get("webhooks", {}).get("url")
     if "webhooks" in modules_cfg.get("enabled", []) and webhook_url:
-        from deedbook.modules.webhooks.notifier import dispatch_webhook, is_critical_event
-
-        for ev in events_data:
-            if is_critical_event(ev):
-                dispatch_webhook(webhook_url, ev, signing_key_b64)
+        await run_in_threadpool(_dispatch_webhooks_sync, webhook_url, events_data, signing_key_b64)
 
     return BatchResponse(
         batch_id=batch.batch_id,

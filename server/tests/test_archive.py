@@ -219,9 +219,25 @@ def test_purge_archived_avec_checkpoint_supprime_evenements():
     count = purge_archived(conn, before=date(2025, 1, 1))
     assert count == 5
 
+    conn.transaction.assert_called_once()
     sql_calls = [call.args[0] for call in conn.execute.call_args_list]
     assert any("DISABLE TRIGGER audit_events_immutable" in s for s in sql_calls)
+    assert any("DELETE FROM deedbook.audit_events" in s for s in sql_calls)
     assert any("ENABLE TRIGGER audit_events_immutable" in s for s in sql_calls)
+
+
+def test_latest_checkpoint_cursor_et_get_latest_checkpoint():
+    """latest_checkpoint_cursor et get_latest_checkpoint gèrent lignes valides et NULL"""
+    from deedbook.archive import get_latest_checkpoint, latest_checkpoint_cursor
+
+    conn = MagicMock()
+    conn.execute.return_value.fetchone.return_value = (42, "abc123")
+    assert latest_checkpoint_cursor(conn, before=date(2025, 1, 1)) == (42, "abc123")
+    assert get_latest_checkpoint(conn) == (42, "abc123")
+
+    conn.execute.return_value.fetchone.return_value = (42, None)
+    assert latest_checkpoint_cursor(conn, before=date(2025, 1, 1)) == (0, "")
+    assert get_latest_checkpoint(conn) is None
 
 
 def test_cmd_purge_subcommand_existe():
