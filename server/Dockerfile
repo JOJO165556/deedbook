@@ -25,6 +25,7 @@ RUN apt-get update \
     && apt-get upgrade -y --no-install-recommends \
     && rm -rf /var/lib/apt/lists/* \
     && pip install --no-cache-dir --upgrade pip setuptools urllib3 \
+    && rm -rf /usr/local/lib/python3.13/ensurepip \
     && useradd -u 1000 -U -M deedbook \
     && mkdir -p /var/lib/deedbook \
     && chown -R deedbook:deedbook /var/lib/deedbook
