@@ -66,7 +66,7 @@ cp .env.example .env
 # 3. Initialize the database and PostgreSQL roles
 docker compose -f deploy/docker-compose.prod.yml run --rm api deedbook init
 
-# 4. Start the production stack (pinned 1.1.0 image)
+# 4. Start the production stack (pinned 1.1.1 image)
 docker compose -f deploy/docker-compose.prod.yml up -d
 ```
 
