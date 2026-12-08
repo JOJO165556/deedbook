@@ -3,9 +3,12 @@
 from __future__ import annotations
 
 import base64
+import datetime as dt
 import hashlib
 import json
+import math
 from dataclasses import dataclass, field
+from decimal import Decimal
 from typing import Any
 
 import psycopg
@@ -44,14 +47,37 @@ CANONICAL_KEYS = (
 )
 
 
+def _normalize_json_value(obj: Any) -> Any:
+    """Aligne les flottants sur la normalisation PostgreSQL jsonb (-0.0, notation 1e+16)"""
+    if isinstance(obj, dict):
+        return {k: _normalize_json_value(v) for k, v in obj.items()}
+    if isinstance(obj, list):
+        return [_normalize_json_value(v) for v in obj]
+    if isinstance(obj, float) and not isinstance(obj, bool):
+        if obj == 0.0:
+            return 0.0
+        serialized = json.dumps(obj)
+        if math.isfinite(obj) and obj.is_integer() and "e+" in serialized:
+            return int(Decimal(serialized))
+    return obj
+
+
 def compute_event_hash(event_data: dict[str, Any], prev_hash: str, seq: int) -> str:
     """Calcule l'empreinte SHA-256 canonique d'un événement liée à l'empreinte précédente."""
     canonical: dict[str, Any] = {}
     for key in CANONICAL_KEYS:
         val = event_data.get(key)
-        # Normalisation des objets horodatage en ISO 8601
+        # Normalisation UTC des horodatages et alignement jsonb des nombres
         if hasattr(val, "isoformat"):
+            if getattr(val, "tzinfo", None) is not None:
+                val = val.astimezone(dt.UTC)
             val = val.isoformat()
+        elif key == "occurred_at" and isinstance(val, str):
+            parsed = dt.datetime.fromisoformat(val)
+            if parsed.tzinfo is not None:
+                val = parsed.astimezone(dt.UTC).isoformat()
+        elif key in ("change_before", "change_after") and val is not None:
+            val = _normalize_json_value(val)
         canonical[key] = val
 
     canonical_json = json.dumps(
@@ -277,6 +303,12 @@ def verify_chain(
             report.errors.append(
                 f"Incohérence du lot {b_id}: event_count={count} != événements réels={actual_count}"
             )
+
+        # Un lot non vide doit être signé : sans ce contrôle, effacer la signature
+        # suffit à réécrire la chaîne sans posséder la clé privée
+        if ordered_keys and not sig and actual_count > 0:
+            report.is_valid = False
+            report.errors.append(f"Signature absente pour le lot {b_id}")
 
         if ordered_keys and sig and first_seq is not None:
             meta = {

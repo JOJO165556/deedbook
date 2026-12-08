@@ -142,9 +142,10 @@ class AuditEvent(StrictBase):
     def validate_clock_skew(cls, v: dt.datetime) -> dt.datetime:
         now = dt.datetime.now(dt.UTC)
         target = v if v.tzinfo is not None else v.replace(tzinfo=dt.UTC)
-        if target > now + dt.timedelta(seconds=MAX_CLOCK_SKEW_SECONDS):
+        target_utc = target.astimezone(dt.UTC)
+        if target_utc > now + dt.timedelta(seconds=MAX_CLOCK_SKEW_SECONDS):
             raise ValueError("horodatage dans le futur (> 5 min)")
-        return v
+        return target_utc
 
     @model_validator(mode="after")
     def validate_business_rules(self) -> AuditEvent:
