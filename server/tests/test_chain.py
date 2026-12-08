@@ -344,3 +344,85 @@ def test_key_rotation_with_key_id_and_legacy_null():
             conn.execute(
                 "ALTER TABLE deedbook.audit_batches ENABLE TRIGGER audit_batches_immutable"
             )
+
+
+def test_ingest_normalization_and_duplicate_skip_keep_chain_valid():
+    """Horodatage non-UTC, jsonb et doublons gardent verify_chain valide"""
+    import base64
+    import secrets
+
+    from deedbook.api.db import insert_batch
+    from deedbook.config import get_settings
+
+    key = base64.b64encode(secrets.token_bytes(32)).decode()
+    env_key = get_settings().signing_key.get_secret_value()
+    plus2 = dt.timezone(dt.timedelta(hours=2))
+    now_plus2 = dt.datetime.now(plus2)
+
+    ev1_id = str(uuid.uuid4())
+    ev1_key = f"norm1_{uuid.uuid4().hex[:8]}"
+    ev1 = {
+        "event_id": ev1_id,
+        "schema_version": "1.0",
+        "idempotency_key": ev1_key,
+        "occurred_at": now_plus2,
+        "actor_end_user": "u1",
+        "actor_type": "human",
+        "actor_role": None,
+        "service_account": None,
+        "component": "api",
+        "ip": None,
+        "session_id": None,
+        "request_id": None,
+        "correlation_id": None,
+        "action": "update",
+        "resource_type": "record",
+        "resource_name": "users",
+        "resource_id": "1",
+        "result_status": "success",
+        "result_code": None,
+        "result_message": None,
+        "change_before": None,
+        "change_after": {"n": 1e16, "z": -0.0},
+    }
+    ev2 = {
+        **ev1,
+        "event_id": str(uuid.uuid4()),
+        "idempotency_key": f"norm2_{uuid.uuid4().hex[:8]}",
+    }
+
+    b1_id = str(uuid.uuid4())
+    b2_id = str(uuid.uuid4())
+    with connect(database_url()) as conn:
+        insert_batch(
+            conn,
+            {"batch_id": b1_id, "app": "norm-app", "schema_version": "1.0"},
+            [ev1],
+            untrusted_app=False,
+            signing_key_b64=key,
+        )
+        # Nouveau batch_id contenant un doublon de ev1 + un nouvel événement ev2
+        insert_batch(
+            conn,
+            {"batch_id": b2_id, "app": "norm-app", "schema_version": "1.0"},
+            [dict(ev1), ev2],
+            untrusted_app=False,
+            signing_key_b64=key,
+        )
+        # Lot composé uniquement de doublons : ne doit ni insérer ni casser la chaîne
+        inserted_dup = insert_batch(
+            conn,
+            {"batch_id": str(uuid.uuid4()), "app": "norm-app", "schema_version": "1.0"},
+            [dict(ev1)],
+            untrusted_app=False,
+            signing_key_b64=key,
+        )
+        assert inserted_dup == 0
+
+        report = verify_chain(conn, signing_key_b64=key, previous_keys_b64=[env_key])
+        relevant_errors = [
+            err
+            for err in report.errors
+            if b1_id in err or b2_id in err or "Altération" in err or "Rupture" in err
+        ]
+        assert not relevant_errors, relevant_errors

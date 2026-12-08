@@ -147,3 +147,131 @@ def test_verify_chain_checkpoint_detecte_rupture():
 
     assert not report.is_valid
     assert any("séquence" in e for e in report.errors)
+
+
+def test_verify_chain_rejette_lot_non_vide_sans_signature():
+    """Un lot non vide sans signature doit échouer si une clé est configurée"""
+    import base64
+    import secrets
+
+    from deedbook.chain import GENESIS_HASH
+
+    ev_data = {
+        "schema_version": "1.0",
+        "event_id": "evt-1",
+        "idempotency_key": "k-1",
+        "occurred_at": "2026-01-01T00:00:00+00:00",
+        "actor_end_user": None,
+        "actor_type": "human",
+        "actor_role": None,
+        "service_account": None,
+        "app": "test",
+        "untrusted_app": False,
+        "component": None,
+        "ip": None,
+        "session_id": None,
+        "request_id": None,
+        "correlation_id": None,
+        "action": "read",
+        "resource_type": None,
+        "resource_name": None,
+        "resource_id": None,
+        "result_status": "ok",
+        "result_code": None,
+        "result_message": None,
+        "change_before": None,
+        "change_after": None,
+    }
+    ev_hash = compute_event_hash(ev_data, GENESIS_HASH, 1)
+    event_row = (
+        1,
+        GENESIS_HASH,
+        ev_hash,
+        "evt-1",
+        "1.0",
+        "k-1",
+        "2026-01-01T00:00:00+00:00",
+        None,
+        "human",
+        None,
+        None,
+        "test",
+        False,
+        None,
+        None,
+        None,
+        None,
+        None,
+        "read",
+        None,
+        None,
+        None,
+        "ok",
+        None,
+        None,
+        None,
+        None,
+    )
+    batch_row = ("batch-1", "test", "1.0", 1, None, None, 1, 1, ev_hash, ev_hash, 1)
+    key = base64.b64encode(secrets.token_bytes(32)).decode()
+
+    conn = _conn_two_queries([event_row], [batch_row])
+    report = verify_chain(conn, signing_key_b64=key)
+
+    assert not report.is_valid
+    assert any("Signature absente" in e for e in report.errors)
+
+
+def test_compute_event_hash_normalizes_utc_and_jsonb_numbers():
+    """Le hash doit être identique avant et après normalisation UTC et jsonb"""
+    import datetime as dt
+
+    from deedbook.api.schemas import AuditBatch
+    from deedbook.chain import GENESIS_HASH
+
+    plus2 = dt.timezone(dt.timedelta(hours=2))
+    dt_plus2 = dt.datetime(2026, 12, 1, 12, 0, 0, tzinfo=plus2)
+    dt_utc = dt.datetime(2026, 12, 1, 10, 0, 0, tzinfo=dt.UTC)
+
+    base = {
+        "schema_version": "1.0",
+        "event_id": "evt-norm",
+        "idempotency_key": "k-norm",
+        "actor_type": "human",
+        "app": "test",
+        "untrusted_app": False,
+        "action": "update",
+        "result_status": "success",
+    }
+    h_in = compute_event_hash(
+        {**base, "occurred_at": dt_plus2, "change_after": {"n": 1e16, "z": -0.0}},
+        GENESIS_HASH,
+        1,
+    )
+    h_pg = compute_event_hash(
+        {**base, "occurred_at": dt_utc, "change_after": {"n": 10000000000000000, "z": 0.0}},
+        GENESIS_HASH,
+        1,
+    )
+    assert h_in == h_pg
+
+    now_plus2 = dt.datetime.now(plus2).isoformat()
+    batch = AuditBatch.model_validate(
+        {
+            "batch_id": "00000000-0000-0000-0000-000000000001",
+            "app": "test",
+            "schema_version": "1.0",
+            "events": [
+                {
+                    "event_id": "00000000-0000-0000-0000-000000000002",
+                    "idempotency_key": "k-norm-1234",
+                    "occurred_at": now_plus2,
+                    "actor": {"type": "human", "end_user": "a@b.com"},
+                    "origin": {"app": "test", "component": "api"},
+                    "action": "read",
+                    "result": {"status": "success"},
+                }
+            ],
+        }
+    )
+    assert batch.events[0].occurred_at.utcoffset() == dt.timedelta(0)
