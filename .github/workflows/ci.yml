@@ -52,7 +52,7 @@ jobs:
       DEEDBOOK_DATABASE_URL: postgresql://deedbook:deedbook@localhost:5432/deedbook
 
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         with:
           fetch-depth: 0
 
@@ -136,7 +136,7 @@ jobs:
           --health-retries 10
 
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
 
       - name: Build image Docker locale
         uses: docker/build-push-action@v7
@@ -198,7 +198,7 @@ jobs:
       packages: write
 
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
 
       - name: Configurer Docker Buildx
         uses: docker/setup-buildx-action@v4
@@ -247,7 +247,7 @@ jobs:
       contents: write
 
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
 
       - name: Installer uv
         uses: astral-sh/setup-uv@v7
