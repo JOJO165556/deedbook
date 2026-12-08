@@ -232,7 +232,7 @@ jobs:
           platforms: linux/amd64,linux/arm64
 
       - name: Créer la release GitHub (server)
-        uses: softprops/action-gh-release@v2
+        uses: softprops/action-gh-release@v3
         with:
           name: "Server ${{ steps.ver.outputs.version }}"
           tag_name: ${{ github.ref_name }}
@@ -272,7 +272,7 @@ jobs:
           path: sdk-python/dist/*
 
       - name: Créer la release GitHub (SDK)
-        uses: softprops/action-gh-release@v2
+        uses: softprops/action-gh-release@v3
         with:
           name: "SDK Python ${{ steps.ver.outputs.version }}"
           tag_name: ${{ github.ref_name }}
