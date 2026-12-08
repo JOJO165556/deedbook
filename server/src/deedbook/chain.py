@@ -8,6 +8,7 @@ import hashlib
 import json
 import math
 from dataclasses import dataclass, field
+from decimal import Decimal
 from typing import Any
 
 import psycopg
@@ -55,8 +56,9 @@ def _normalize_json_value(obj: Any) -> Any:
     if isinstance(obj, float) and not isinstance(obj, bool):
         if obj == 0.0:
             return 0.0
-        if math.isfinite(obj) and obj.is_integer() and "e+" in json.dumps(obj):
-            return int(obj)
+        serialized = json.dumps(obj)
+        if math.isfinite(obj) and obj.is_integer() and "e+" in serialized:
+            return int(Decimal(serialized))
     return obj
 
 

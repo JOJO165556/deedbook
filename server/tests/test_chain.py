@@ -402,22 +402,34 @@ def test_ingest_normalization_and_duplicate_skip_keep_chain_valid():
             signing_key_b64=key,
         )
         # Nouveau batch_id contenant un doublon de ev1 + un nouvel événement ev2
-        insert_batch(
+        mixed_events = [dict(ev1), ev2]
+        inserted_mixed = insert_batch(
             conn,
             {"batch_id": b2_id, "app": "norm-app", "schema_version": "1.0"},
-            [dict(ev1), ev2],
+            mixed_events,
             untrusted_app=False,
             signing_key_b64=key,
         )
+        assert inserted_mixed == 1
+        assert [e["event_id"] for e in mixed_events] == [ev2["event_id"]]
+
         # Lot composé uniquement de doublons : ne doit ni insérer ni casser la chaîne
+        dup_only = [dict(ev1)]
         inserted_dup = insert_batch(
             conn,
             {"batch_id": str(uuid.uuid4()), "app": "norm-app", "schema_version": "1.0"},
-            [dict(ev1)],
+            dup_only,
             untrusted_app=False,
             signing_key_b64=key,
         )
         assert inserted_dup == 0
+        assert dup_only == []
+
+        persisted_count = conn.execute(
+            "SELECT count(*) FROM deedbook.audit_events WHERE batch_id IN (%s, %s)",
+            (b1_id, b2_id),
+        ).fetchone()[0]
+        assert persisted_count == 2
 
         report = verify_chain(conn, signing_key_b64=key, previous_keys_b64=[env_key])
         relevant_errors = [

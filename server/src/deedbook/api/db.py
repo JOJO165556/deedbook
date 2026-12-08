@@ -392,7 +392,8 @@ def insert_batch(
             with conn.transaction():
                 inserted = _insert_batch_and_events(conn, batch_data, events_data, untrusted_app)
                 if inserted is None:
-                    return len(events_data)
+                    events_data.clear()
+                    return 0
                 if len(inserted) < len(events_data):
                     raise _DuplicateEventsInBatch(inserted)
                 conn.execute(
@@ -405,13 +406,13 @@ def insert_batch(
                 )
                 return len(events_data)
         except _DuplicateEventsInBatch as exc:
-            if not exc.non_duplicates:
+            events_data[:] = exc.non_duplicates
+            if not events_data:
                 return 0
-            filtered = exc.non_duplicates
             last_seq, last_hash = _chain_and_sign_batch(
-                batch_data, filtered, orig_seq, orig_hash, untrusted_app, signing_key_b64
+                batch_data, events_data, orig_seq, orig_hash, untrusted_app, signing_key_b64
             )
-            _insert_batch_and_events(conn, batch_data, filtered, untrusted_app)
+            _insert_batch_and_events(conn, batch_data, events_data, untrusted_app)
             conn.execute(
                 """
                 UPDATE deedbook.chain_state
@@ -420,4 +421,4 @@ def insert_batch(
                 """,
                 (last_seq, last_hash),
             )
-            return len(filtered)
+            return len(events_data)

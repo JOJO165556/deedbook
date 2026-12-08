@@ -244,12 +244,16 @@ def test_compute_event_hash_normalizes_utc_and_jsonb_numbers():
         "result_status": "success",
     }
     h_in = compute_event_hash(
-        {**base, "occurred_at": dt_plus2, "change_after": {"n": 1e16, "z": -0.0}},
+        {**base, "occurred_at": dt_plus2, "change_after": {"n": 1e16, "big": 1e23, "z": -0.0}},
         GENESIS_HASH,
         1,
     )
     h_pg = compute_event_hash(
-        {**base, "occurred_at": dt_utc, "change_after": {"n": 10000000000000000, "z": 0.0}},
+        {
+            **base,
+            "occurred_at": dt_utc,
+            "change_after": {"n": 10000000000000000, "big": 100000000000000000000000, "z": 0.0},
+        },
         GENESIS_HASH,
         1,
     )
