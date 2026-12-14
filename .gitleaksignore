@@ -1,0 +1,4 @@
+# Faux positifs historiques sur des valeurs de test / exemples (run schedule)
+7a49d6a500b850a9d1c3f2c40ad6d25d02803992:server/tests/test_schemas.py:generic-api-key:14
+187f7c33d3578f76cb33cd6c608e2d6bf839e6c8:docs/specification-evenement-audit.md:generic-api-key:28
+93b1f072dc825b7d9532afb4fc05d54bb9f1dc9b:server/tests/test_config.py:generic-api-key:7
