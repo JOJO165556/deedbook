@@ -19,11 +19,12 @@ def cmd_doctor(_args: argparse.Namespace) -> int:
 
 
 def cmd_archive(args: argparse.Namespace) -> int:
+    import json
     from datetime import date
     from pathlib import Path
 
     from deedbook.admin import connect, database_url
-    from deedbook.archive import archive_before, latest_checkpoint_cursor, save_checkpoint
+    from deedbook.archive import archive_before, save_checkpoint
     from deedbook.config import get_settings
 
     try:
@@ -41,7 +42,10 @@ def cmd_archive(args: argparse.Namespace) -> int:
         if count == 0:
             print(f"archive : aucun événement antérieur à {before}")
             return 0
-        last_seq, last_hash = latest_checkpoint_cursor(conn, before=before)
+        archived_data = json.loads(output.read_text())
+        last_ev = archived_data["events"][-1]
+        last_seq = int(last_ev["integrity_seq"])
+        last_hash = str(last_ev["event_hash"])
         save_checkpoint(
             conn,
             archived_before=before,
@@ -49,6 +53,7 @@ def cmd_archive(args: argparse.Namespace) -> int:
             last_seq=last_seq,
             last_hash=last_hash,
             archive_path=str(output.resolve()),
+            signing_key_b64=signing_key,
         )
 
     print(f"archive : {count} événements -> {output}")
@@ -143,13 +148,22 @@ def cmd_verify(_args: argparse.Namespace) -> int:
     previous_keys = [k.strip() for k in prev_raw.split(",") if k.strip()]
 
     with connect(database_url()) as conn:
-        checkpoint = get_latest_checkpoint(conn)
+        try:
+            checkpoint = get_latest_checkpoint(
+                conn,
+                signing_key_b64=signing_key,
+                previous_keys_b64=previous_keys,
+            )
+        except ValueError as exc:
+            print(f"verify : ÉCHEC D'INTÉGRITÉ - {exc}")
+            return 1
         min_row = conn.execute(
             "SELECT MIN(integrity_seq) FROM deedbook.audit_events WHERE integrity_seq IS NOT NULL"
         ).fetchone()
         min_seq = min_row[0] if min_row else None
-        if checkpoint and min_seq is not None and min_seq > checkpoint[0]:
+        if checkpoint and (min_seq is None or min_seq > checkpoint[0]):
             from_seq, from_hash = checkpoint
+            print(f"Reprise depuis checkpoint : seq={from_seq} hash={from_hash[:12]}...")
         else:
             from_seq, from_hash = None, None
         report = verify_chain(

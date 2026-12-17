@@ -103,7 +103,7 @@ def test_reconcile_pgaudit_detecte_ecriture_orpheline_correlation_inconnue():
         correlation_id="faux-id",
     )
     conn = MagicMock()
-    conn.execute.return_value.fetchone.return_value = None
+    conn.execute.return_value.fetchall.return_value = []
 
     report: ReconciliationReport = reconcile_pgaudit(conn, [entry])
     assert len(report.orphans) == 1
@@ -123,7 +123,7 @@ def test_reconcile_pgaudit_valide_ecriture_reconciliee():
         correlation_id="corr-valid",
     )
     conn = MagicMock()
-    conn.execute.return_value.fetchone.return_value = ("evt-1", "articles")
+    conn.execute.return_value.fetchall.return_value = [("evt-1", "articles", "create")]
 
     report: ReconciliationReport = reconcile_pgaudit(conn, [entry])
     assert len(report.orphans) == 0
@@ -159,3 +159,29 @@ def test_cmd_reconcile_subcommand_existe():
     with pytest.raises(SystemExit) as exc:
         main(["reconcile", "--help"])
     assert exc.value.code == 0
+
+
+def test_reconcile_pgaudit_detecte_role_misc_et_reutilisation_correlation():
+    """reconcile signale ROLE, SET session_replication_role et correlation_id copié"""
+    log = "\n".join(
+        [
+            "2026-12-17 10:00:01 UTC [1] LOG:  AUDIT: SESSION,1,1,WRITE,UPDATE,TABLE,"
+            "public.accounts,UPDATE public.accounts SET balance = 999 /* correlation_id: corr-1 */,"
+            "<not logged>",
+            "2026-12-17 10:00:02 UTC [1] LOG:  AUDIT: SESSION,2,1,WRITE,DELETE,TABLE,"
+            "public.payments,DELETE FROM public.payments /* correlation_id: corr-1 */,"
+            "<not logged>",
+            "2026-12-17 10:00:03 UTC [1] LOG:  AUDIT: SESSION,3,1,ROLE,GRANT,,,"
+            "GRANT ALL ON ALL TABLES IN SCHEMA public TO mallory,<not logged>",
+            "2026-12-17 10:00:04 UTC [1] LOG:  AUDIT: SESSION,4,1,MISC,SET,,,"
+            "SET session_replication_role = replica,<not logged>",
+        ]
+    )
+    entries = parse_pgaudit_log(log)
+    conn = MagicMock()
+    conn.execute.return_value.fetchall.return_value = [("evt-1", "accounts", "update")]
+
+    report = reconcile_pgaudit(conn, entries)
+    assert report.writes_analyzed == 4
+    assert report.matched_events == 1
+    assert len(report.orphans) == 3

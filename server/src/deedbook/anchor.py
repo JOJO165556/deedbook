@@ -9,7 +9,7 @@ from datetime import UTC, datetime
 from typing import TYPE_CHECKING
 
 import httpx
-from httpx import HTTPError
+from httpx import HTTPError, InvalidURL
 
 if TYPE_CHECKING:
     import psycopg
@@ -33,6 +33,9 @@ def publish_anchor(
     row = conn.execute(
         "SELECT last_seq, last_hash FROM deedbook.chain_state WHERE id = 1"
     ).fetchone()
+    if row is None:
+        logger.warning("ancrage ignoré : chain_state introuvable")
+        return
 
     last_seq: int = row[0]
     last_hash: str = row[1]
@@ -58,6 +61,6 @@ def publish_anchor(
     try:
         httpx.post(anchor_url, json=payload, timeout=5).raise_for_status()
         logger.info("ancrage publié : seq=%d hash=%.16s...", last_seq, last_hash)
-    except (OSError, HTTPError) as exc:
+    except (OSError, HTTPError, InvalidURL) as exc:
         # Échec silencieux : l'ancrage est une preuve complémentaire, pas critique.
         logger.warning("ancrage indisponible (ignoré) : %s", exc)

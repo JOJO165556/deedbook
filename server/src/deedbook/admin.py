@@ -13,7 +13,9 @@ from urllib.parse import quote
 import psycopg
 from psycopg import sql
 
-MIGRATIONS_DIR = Path(__file__).resolve().parents[2] / "migrations"
+_PKG_MIGRATIONS_DIR = Path(__file__).resolve().parent / "migrations"
+_REPO_MIGRATIONS_DIR = Path(__file__).resolve().parents[2] / "migrations"
+MIGRATIONS_DIR = _PKG_MIGRATIONS_DIR if _PKG_MIGRATIONS_DIR.is_dir() else _REPO_MIGRATIONS_DIR
 
 ROLE_INGEST = "deedbook_ingest"
 ROLE_READ = "deedbook_read"
