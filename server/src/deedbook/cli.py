@@ -19,11 +19,12 @@ def cmd_doctor(_args: argparse.Namespace) -> int:
 
 
 def cmd_archive(args: argparse.Namespace) -> int:
+    import json
     from datetime import date
     from pathlib import Path
 
     from deedbook.admin import connect, database_url
-    from deedbook.archive import archive_before, latest_checkpoint_cursor, save_checkpoint
+    from deedbook.archive import archive_before, save_checkpoint
     from deedbook.config import get_settings
 
     try:
@@ -41,7 +42,10 @@ def cmd_archive(args: argparse.Namespace) -> int:
         if count == 0:
             print(f"archive : aucun événement antérieur à {before}")
             return 0
-        last_seq, last_hash = latest_checkpoint_cursor(conn, before=before)
+        archived_data = json.loads(output.read_text())
+        last_ev = archived_data["events"][-1]
+        last_seq = int(last_ev["integrity_seq"])
+        last_hash = str(last_ev["event_hash"])
         save_checkpoint(
             conn,
             archived_before=before,
@@ -157,7 +161,7 @@ def cmd_verify(_args: argparse.Namespace) -> int:
             "SELECT MIN(integrity_seq) FROM deedbook.audit_events WHERE integrity_seq IS NOT NULL"
         ).fetchone()
         min_seq = min_row[0] if min_row else None
-        if checkpoint and min_seq is not None and min_seq > checkpoint[0]:
+        if checkpoint and (min_seq is None or min_seq > checkpoint[0]):
             from_seq, from_hash = checkpoint
             print(f"Reprise depuis checkpoint : seq={from_seq} hash={from_hash[:12]}...")
         else:

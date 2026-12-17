@@ -139,6 +139,46 @@ def _verify_checkpoint_signature(
     return False
 
 
+def _checkpoint_signing_payload(
+    archived_before: date | str,
+    event_count: int,
+    last_seq: int,
+    last_hash: str,
+    archive_sha256: str,
+) -> bytes:
+    before_str = (
+        archived_before.isoformat()
+        if hasattr(archived_before, "isoformat")
+        else str(archived_before)
+    )
+    return (
+        f"deedbook:checkpoint:v1:{before_str}:{event_count}:{last_seq}:{last_hash}:{archive_sha256}"
+    ).encode()
+
+
+def _verify_checkpoint_signature(
+    archived_before: date | str,
+    event_count: int,
+    last_seq: int,
+    last_hash: str,
+    archive_sha256: str,
+    signature: bytes | memoryview,
+    keys_b64: list[str],
+) -> bool:
+    payload = _checkpoint_signing_payload(
+        archived_before, event_count, last_seq, last_hash, archive_sha256
+    )
+    sig_bytes = bytes(signature)
+    for key_b64 in keys_b64:
+        try:
+            pub = _public_key_from_b64(key_b64)
+            pub.verify(sig_bytes, payload)
+            return True
+        except (InvalidSignature, ValueError):
+            continue
+    return False
+
+
 def archive_before(
     conn: psycopg.Connection,
     before: date,

@@ -45,12 +45,12 @@ _ACTION_COMMAND_MAP: dict[str, frozenset[str]] = {
 
 
 def _table_matches(object_name: str, resource_name: str | None) -> bool:
-    if not resource_name:
-        return True
     obj = object_name.strip().lower()
-    res = resource_name.strip().lower()
     if not obj:
         return True
+    if not resource_name:
+        return False
+    res = resource_name.strip().lower()
     if obj == res:
         return True
     if "." in obj and "." not in res:
@@ -60,10 +60,10 @@ def _table_matches(object_name: str, resource_name: str | None) -> bool:
 
 def _action_matches(action: str | None, command: str) -> bool:
     if not action:
-        return True
+        return False
     allowed = _ACTION_COMMAND_MAP.get(action.strip().lower())
     if allowed is None:
-        return True
+        return False
     return command.upper() in allowed
 
 
