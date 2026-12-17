@@ -49,6 +49,7 @@ def cmd_archive(args: argparse.Namespace) -> int:
             last_seq=last_seq,
             last_hash=last_hash,
             archive_path=str(output.resolve()),
+            signing_key_b64=signing_key,
         )
 
     print(f"archive : {count} événements -> {output}")
@@ -143,13 +144,22 @@ def cmd_verify(_args: argparse.Namespace) -> int:
     previous_keys = [k.strip() for k in prev_raw.split(",") if k.strip()]
 
     with connect(database_url()) as conn:
-        checkpoint = get_latest_checkpoint(conn)
+        try:
+            checkpoint = get_latest_checkpoint(
+                conn,
+                signing_key_b64=signing_key,
+                previous_keys_b64=previous_keys,
+            )
+        except ValueError as exc:
+            print(f"verify : ÉCHEC D'INTÉGRITÉ - {exc}")
+            return 1
         min_row = conn.execute(
             "SELECT MIN(integrity_seq) FROM deedbook.audit_events WHERE integrity_seq IS NOT NULL"
         ).fetchone()
         min_seq = min_row[0] if min_row else None
         if checkpoint and min_seq is not None and min_seq > checkpoint[0]:
             from_seq, from_hash = checkpoint
+            print(f"Reprise depuis checkpoint : seq={from_seq} hash={from_hash[:12]}...")
         else:
             from_seq, from_hash = None, None
         report = verify_chain(

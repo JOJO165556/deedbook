@@ -213,7 +213,7 @@ def test_purge_archived_avec_checkpoint_supprime_evenements():
     from deedbook.archive import purge_archived
 
     conn = MagicMock()
-    conn.execute.return_value.fetchone.return_value = (1,)
+    conn.execute.return_value.fetchone.return_value = (5, 10)
     conn.execute.return_value.rowcount = 5
 
     count = purge_archived(conn, before=date(2025, 1, 1))
@@ -249,3 +249,73 @@ def test_cmd_purge_subcommand_existe():
     with pytest.raises(SystemExit) as exc:
         main(["purge", "--help"])
     assert exc.value.code == 0
+
+
+def test_get_latest_checkpoint_rejette_checkpoint_sans_signature():
+    """get_latest_checkpoint refuse un checkpoint non signé quand une clé est fournie"""
+    from datetime import date as dt_date
+
+    import pytest
+
+    from deedbook.archive import get_latest_checkpoint
+
+    conn = MagicMock()
+    conn.execute.return_value.fetchone.return_value = (
+        dt_date(2025, 1, 1),
+        3,
+        3,
+        "a" * 64,
+        "b" * 64,
+        None,
+    )
+    with pytest.raises(ValueError, match="Signature"):
+        get_latest_checkpoint(conn, signing_key_b64=_signing_key_b64())
+
+
+def test_save_and_verify_signed_checkpoint():
+    """save_checkpoint signe le checkpoint et get_latest_checkpoint le valide"""
+    from datetime import date as dt_date
+
+    from deedbook.archive import get_latest_checkpoint, save_checkpoint
+
+    key = _signing_key_b64()
+    conn = MagicMock()
+    with tempfile.TemporaryDirectory() as tmpdir:
+        archive_file = Path(tmpdir) / "archive.json"
+        archive_file.write_text('{"events":[]}')
+        save_checkpoint(
+            conn,
+            archived_before=dt_date(2025, 1, 1),
+            event_count=3,
+            last_seq=3,
+            last_hash="a" * 64,
+            archive_path=str(archive_file),
+            signing_key_b64=key,
+        )
+        _, params = conn.execute.call_args[0]
+        digest, sig = params[5], params[6]
+        assert sig is not None
+
+        conn.execute.return_value.fetchone.return_value = (
+            dt_date(2025, 1, 1),
+            3,
+            3,
+            "a" * 64,
+            digest,
+            sig,
+        )
+        assert get_latest_checkpoint(conn, signing_key_b64=key) == (3, "a" * 64)
+
+
+def test_purge_archived_annule_si_count_different():
+    """purge_archived lève ValueError si rowcount diffère de event_count du checkpoint"""
+    import pytest
+
+    from deedbook.archive import purge_archived
+
+    conn = MagicMock()
+    conn.execute.return_value.fetchone.return_value = (3, 3)
+    conn.execute.return_value.rowcount = 4
+
+    with pytest.raises(ValueError, match="purge annulée"):
+        purge_archived(conn, before=date(2025, 1, 1))
