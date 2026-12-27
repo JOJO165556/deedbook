@@ -139,6 +139,8 @@ audit_client.emit({
 ```bash
 # Gestion des projets et jetons
 deedbook project add <nom>           # Enregistre un projet et génère son jeton d'ingestion
+deedbook project read-token <nom>    # Émet ou fait tourner son jeton de lecture (dbr_)
+deedbook project revoke-read-token <nom>  # Retire le jeton de lecture
 
 # Vérification et cryptographie
 deedbook verify                     # Valide la continuité SHA-256 et les signatures Ed25519

@@ -339,3 +339,46 @@ def add_project(name: str) -> int:
     print(f"Projet {name!r} enregistré")
     print(f"Jeton d'ingestion (affiché une seule fois) : {token}")
     return 0
+
+
+def _require_project(conn: psycopg.Connection, name: str) -> bool:
+    row = conn.execute("SELECT 1 FROM deedbook.apps WHERE name = %s", (name,)).fetchone()
+    if row is None:
+        print(f"Projet {name!r} inconnu. Enregistrez-le avec `deedbook project add`.")
+        return False
+    return True
+
+
+def issue_read_token(name: str) -> int:
+    """Émet ou fait tourner le jeton de lecture d'une application. Affiché une fois."""
+    if not APP_NAME_RE.match(name):
+        print("Nom invalide : minuscules, chiffres, '_' et '-' uniquement (1-63 car.)")
+        return 1
+    token = "dbr_" + secrets.token_urlsafe(32)
+    token_hash = hashlib.sha256(token.encode()).hexdigest()
+    with connect(database_url()) as conn:
+        if not _require_project(conn, name):
+            return 1
+        conn.execute(
+            "UPDATE deedbook.apps SET read_token_hash = %s WHERE name = %s",
+            (token_hash, name),
+        )
+    print(f"Jeton de lecture de {name!r} émis (affiché une seule fois) : {token}")
+    print("Le jeton précédent, s'il existait, ne fonctionne plus.")
+    return 0
+
+
+def revoke_read_token(name: str) -> int:
+    """Retire le jeton de lecture d'une application. L'ingestion n'est pas modifiée."""
+    if not APP_NAME_RE.match(name):
+        print("Nom invalide : minuscules, chiffres, '_' et '-' uniquement (1-63 car.)")
+        return 1
+    with connect(database_url()) as conn:
+        if not _require_project(conn, name):
+            return 1
+        conn.execute(
+            "UPDATE deedbook.apps SET read_token_hash = NULL WHERE name = %s",
+            (name,),
+        )
+    print(f"Jeton de lecture de {name!r} révoqué")
+    return 0

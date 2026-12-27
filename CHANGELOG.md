@@ -1,5 +1,9 @@
 # Changelog
 
+## Non publié
+
+- **Jetons de lecture par application** : `deedbook project read-token` émet un jeton `dbr_` limité aux événements de l'application. `DEEDBOOK_ADMIN_TOKEN` conserve la lecture transverse. Un jeton d'ingestion ne lit pas, et un jeton de lecture n'écrit pas.
+
 ## server/v1.1.1
 
 - **Archivage & purge** : sérialisation des colonnes `UUID` dans `deedbook archive`, gestion transactionnelle du trigger `audit_events_immutable` dans `deedbook purge`, enregistrement du vrai curseur `(last_seq, last_hash)` dans `archive_checkpoints`, et reprise de `deedbook verify` après purge.

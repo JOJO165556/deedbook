@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import hashlib
+import secrets
 from typing import Any
 
 import psycopg
@@ -195,6 +196,46 @@ class DisabledAppError(PermissionError):
 
 class AppMismatchError(PermissionError):
     """Le nom d'application ne correspond pas au jeton fourni."""
+
+
+_READ_DENIED_DETAIL = "Jeton de lecture invalide ou révoqué"
+
+
+class UnknownReadTokenError(PermissionError):
+    """Jeton de lecture inconnu ou révoqué."""
+
+    def __init__(self) -> None:
+        super().__init__(_READ_DENIED_DETAIL)
+
+
+class DisabledReadTokenError(PermissionError):
+    """Application du jeton de lecture désactivée."""
+
+    def __init__(self) -> None:
+        super().__init__(_READ_DENIED_DETAIL)
+
+
+def authenticate_read_token(conn: psycopg.Connection, token: str) -> str:
+    """Retourne le nom d'application lié à un jeton de lecture actif.
+
+    Seule la colonne read_token_hash est consultée : un jeton d'ingestion
+    (token_hash) ne donne aucun droit de lecture. La comparaison du condensat
+    se fait en temps constant.
+    """
+    token_hash = hashlib.sha256(token.encode("utf-8")).hexdigest()
+    row = conn.execute(
+        "SELECT name, active, read_token_hash FROM deedbook.apps WHERE read_token_hash = %s",
+        (token_hash,),
+    ).fetchone()
+    if row is None:
+        raise UnknownReadTokenError()
+
+    registered_name, is_active, stored_hash = row
+    if not secrets.compare_digest(token_hash, stored_hash):
+        raise UnknownReadTokenError()
+    if not is_active:
+        raise DisabledReadTokenError()
+    return registered_name
 
 
 def authenticate_app_token(conn: psycopg.Connection, token: str, app_name: str) -> bool:
