@@ -8,7 +8,8 @@ import logging
 import re
 import secrets
 import uuid
-from typing import Any
+from dataclasses import dataclass
+from typing import Annotated, Any
 
 from fastapi import APIRouter, Depends, Header, HTTPException, Request, status
 from pydantic import ValidationError
@@ -17,8 +18,11 @@ from starlette.concurrency import run_in_threadpool
 from deedbook.api.db import (
     AppMismatchError,
     DisabledAppError,
+    DisabledReadTokenError,
+    UnknownReadTokenError,
     UnknownTokenError,
     authenticate_app_token,
+    authenticate_read_token,
     connect_ingest,
     connect_read,
     get_event,
@@ -59,24 +63,76 @@ def require_app_token(
     return token
 
 
-def require_admin_token(authorization: str | None = Header(None, alias="Authorization")) -> None:
-    """Vérifie le jeton d'administration en temps constant."""
+@dataclass(frozen=True)
+class ReadAccess:
+    """Portée de lecture : toutes les applications, ou une seule."""
+
+    app: str | None
+
+
+def _unauthorized_read(detail: str) -> HTTPException:
+    return HTTPException(
+        status_code=status.HTTP_401_UNAUTHORIZED,
+        detail={"error": "unauthorized", "detail": detail},
+    )
+
+
+def require_read_access(
+    request: Request,
+    authorization: str | None = Header(None, alias="Authorization"),
+) -> ReadAccess:
+    """Autorise le jeton opérateur ou un jeton de lecture limité à une application.
+
+    Le jeton opérateur (`DEEDBOOK_ADMIN_TOKEN`) conserve la lecture transverse.
+    Un jeton sans préfixe `dbr_` est refusé avant toute connexion à PostgreSQL.
+    """
+    client_ip = request.client.host if request.client else "unknown"
     if not authorization or not authorization.startswith("Bearer "):
-        raise HTTPException(
-            status_code=status.HTTP_401_UNAUTHORIZED,
-            detail={
-                "error": "unauthorized",
-                "detail": "Jeton d'administration manquant ou invalide",
-            },
-        )
+        logger.warning("Échec auth lecture (header manquant ou invalide) ip=%s", client_ip)
+        raise _unauthorized_read("Jeton de lecture manquant ou invalide")
     token = authorization.removeprefix("Bearer ").strip()
+    if not token:
+        logger.warning("Échec auth lecture (jeton vide) ip=%s", client_ip)
+        raise _unauthorized_read("Jeton de lecture vide")
+
     settings = get_settings()
     expected = settings.admin_token.get_secret_value()
-    if not secrets.compare_digest(token, expected):
-        raise HTTPException(
-            status_code=status.HTTP_401_UNAUTHORIZED,
-            detail={"error": "unauthorized", "detail": "Jeton d'administration invalide"},
+    if secrets.compare_digest(token, expected):
+        return ReadAccess(app=None)
+
+    if not token.startswith("dbr_"):
+        logger.warning("Échec auth lecture (préfixe refusé) ip=%s", client_ip)
+        raise _unauthorized_read("Jeton de lecture invalide ou révoqué")
+
+    try:
+        with connect_read() as conn:
+            app_name = authenticate_read_token(conn, token)
+    except (UnknownReadTokenError, DisabledReadTokenError) as exc:
+        logger.warning(
+            "Échec auth lecture (%s) ip=%s",
+            type(exc).__name__,
+            client_ip,
         )
+        raise _unauthorized_read(str(exc)) from exc
+    return ReadAccess(app=app_name)
+
+
+ReadAuth = Annotated[ReadAccess, Depends(require_read_access)]
+
+
+def _enforce_read_scope(access: ReadAccess, requested_app: str | None) -> str | None:
+    """Force le filtre d'application pour un jeton limité. None = lecture transverse."""
+    if access.app is None:
+        return requested_app
+    if requested_app is not None and requested_app != access.app:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail={
+                "error": "forbidden",
+                "detail": "Ce jeton de lecture n'est pas autorisé pour l'application demandée",
+            },
+        )
+    return access.app
 
 
 def _prepare_events_data(
@@ -348,20 +404,29 @@ async def ingest_events(
     )
 
 
+def _event_not_found() -> HTTPException:
+    return HTTPException(
+        status_code=status.HTTP_404_NOT_FOUND,
+        detail={"error": "not_found", "detail": "Événement introuvable"},
+    )
+
+
 @router.get(
     "/events/{event_id}",
     status_code=status.HTTP_200_OK,
     summary="Consultation d'un événement d'audit par ID",
-    dependencies=[Depends(require_admin_token)],
 )
-async def get_event_by_id(event_id: str) -> dict[str, Any]:
+async def get_event_by_id(
+    event_id: str,
+    access: ReadAuth,
+) -> dict[str, Any]:
     with connect_read() as conn:
         ev = get_event(conn, event_id)
         if ev is None:
-            raise HTTPException(
-                status_code=status.HTTP_404_NOT_FOUND,
-                detail={"error": "not_found", "detail": "Événement introuvable"},
-            )
+            raise _event_not_found()
+        owner = (ev.get("origin") or {}).get("app")
+        if access.app is not None and owner != access.app:
+            raise _event_not_found()
         return ev
 
 
@@ -369,9 +434,9 @@ async def get_event_by_id(event_id: str) -> dict[str, Any]:
     "/events",
     status_code=status.HTTP_200_OK,
     summary="Recherche d'événements d'audit avec filtres et pagination",
-    dependencies=[Depends(require_admin_token)],
 )
 async def list_events(
+    access: ReadAuth,
     app: str | None = None,
     action: str | None = None,
     actor: str | None = None,
@@ -400,6 +465,8 @@ async def list_events(
                 "detail": [{"index": None, "field": "offset", "reason": "offset doit être >= 0"}],
             },
         )
+
+    app = _enforce_read_scope(access, app)
 
     with connect_read() as conn:
         total, events = search_events(

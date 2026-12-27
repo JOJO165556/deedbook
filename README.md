@@ -139,6 +139,8 @@ audit_client.emit({
 ```bash
 # Project and token management
 deedbook project add <name>          # Register a project and generate its ingestion token
+deedbook project read-token <name>   # Issue or rotate its read token (dbr_)
+deedbook project revoke-read-token <name>  # Revoke the read token
 
 # Verification and cryptography
 deedbook verify                      # Validate SHA-256 chain continuity and Ed25519 signatures
