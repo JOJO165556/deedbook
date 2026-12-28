@@ -192,6 +192,18 @@ def cmd_project_add(args: argparse.Namespace) -> int:
     return add_project(args.name)
 
 
+def cmd_project_read_token(args: argparse.Namespace) -> int:
+    from deedbook.admin import issue_read_token
+
+    return issue_read_token(args.name)
+
+
+def cmd_project_read_token_revoke(args: argparse.Namespace) -> int:
+    from deedbook.admin import revoke_read_token
+
+    return revoke_read_token(args.name)
+
+
 def cmd_serve(args: argparse.Namespace) -> int:
     import uvicorn
 
@@ -254,6 +266,18 @@ def main(argv: list[str] | None = None) -> int:
     add = project_sub.add_parser("add", help="Enregistre un projet à auditer")
     add.add_argument("name")
     add.set_defaults(func=cmd_project_add)
+
+    read_token = project_sub.add_parser(
+        "read-token", help="Émet ou fait tourner le jeton de lecture d'un projet"
+    )
+    read_token.add_argument("name")
+    read_token.set_defaults(func=cmd_project_read_token)
+
+    read_revoke = project_sub.add_parser(
+        "revoke-read-token", help="Révoque le jeton de lecture d'un projet"
+    )
+    read_revoke.add_argument("name")
+    read_revoke.set_defaults(func=cmd_project_read_token_revoke)
 
     args = parser.parse_args(argv)
     return args.func(args)
